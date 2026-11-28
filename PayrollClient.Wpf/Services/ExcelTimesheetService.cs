@@ -864,14 +864,14 @@ namespace PayrollClient.Services
                 sheet.Cell(1, 1).Value = string.Format("Расчёт заработной платы за {0} {1} г.",
                     MonthNames[month - 1].ToLower(), year);
                 sheet.Range(1, 1, 1, Math.Max(1, table.Columns.Count)).Merge();
-                sheet.Cell(1, 1).Style.Font.SetFontName("Arial").SetFontSize(15).SetBold();
+                SetFont(sheet.Cell(1, 1).Style, 15, true);
                 sheet.Cell(1, 1).Style.Font.FontColor = XLColor.FromHtml(InkColor);
                 sheet.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
                 sheet.Row(1).Height = 26;
 
                 sheet.Cell(2, 1).Value = "Сформирован: " + DateTime.Now.ToString("dd.MM.yyyy HH:mm");
                 sheet.Range(2, 1, 2, Math.Max(1, table.Columns.Count)).Merge();
-                sheet.Cell(2, 1).Style.Font.SetFontName("Arial").SetFontSize(9.5);
+                SetFont(sheet.Cell(2, 1).Style, 9.5);
                 sheet.Cell(2, 1).Style.Font.FontColor = XLColor.FromHtml("#5B6770");
                 sheet.Row(2).Height = 16;
 
@@ -881,7 +881,7 @@ namespace PayrollClient.Services
                 {
                     IXLCell cell = sheet.Cell(headerRow, c + 1);
                     cell.Value = header(c);
-                    cell.Style.Font.SetFontName("Arial").SetFontSize(10).SetBold();
+                    SetFont(cell.Style, 10, true);
                     cell.Style.Fill.BackgroundColor = XLColor.FromHtml(HeaderFill);
                     cell.Style.Font.FontColor = XLColor.White;
                     cell.Style.Alignment.WrapText = true;
@@ -977,6 +977,8 @@ namespace PayrollClient.Services
                 sheet.Columns().AdjustToContents();
                 for (int c = 1; c <= lastColumn; c++)
                     if (sheet.Column(c).Width > 32) sheet.Column(c).Width = 32;
+                for (int c = 1; c <= lastColumn; c++)
+                    if (sheet.Column(c).Width < 9) sheet.Column(c).Width = 9;
 
                 sheet.SheetView.FreezeRows(headerRow);
                 sheet.PageSetup.PageOrientation = XLPageOrientation.Landscape;
@@ -1003,7 +1005,7 @@ namespace PayrollClient.Services
             {
                 IXLCell cell = sheet.Cell(row, firstColumn + i);
                 cell.Value = titles[i];
-                cell.Style.Font.SetFontName("Arial").SetFontSize(10).SetBold();
+                SetFont(cell.Style, 10, true);
                 cell.Style.Font.FontColor = XLColor.White;
                 cell.Style.Fill.BackgroundColor = XLColor.FromHtml(HeaderFill);
                 cell.Style.Alignment.WrapText = true;
@@ -1018,17 +1020,26 @@ namespace PayrollClient.Services
         // Ячейка таблицы: тонкая рамка, шрифт Arial, при необходимости перенос
         private static void DrawCell(IXLCell cell, XLBorderStyleValues border = XLBorderStyleValues.Thin)
         {
-            cell.Style.Font.SetFontName("Arial").SetFontSize(10);
+            SetFont(cell.Style, 10);
             cell.Style.Border.OutsideBorder = border;
             cell.Style.Border.OutsideBorderColor = XLColor.FromHtml("#C7CFD4");
             cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        }
+
+        // Единый шрифт табличных выгрузок. Свойства FontSize/FontName есть
+        // у интерфейса IXLFontBase (методов SetFontSize/SetFontName у него нет).
+        private static void SetFont(IXLStyle style, double size, bool bold = false)
+        {
+            style.Font.FontName = "Arial";
+            style.Font.FontSize = size;
+            style.Font.Bold = bold;
         }
 
         // Итоговая строка: жирный шрифт и лёгкая заливка
         private static void DrawTotalRow(IXLWorksheet sheet, int row, int firstColumn, int lastColumn)
         {
             IXLRange range = sheet.Range(row, firstColumn, row, lastColumn);
-            range.Style.Font.SetFontName("Arial").SetFontSize(10).SetBold();
+            SetFont(range.Style, 10, true);
             range.Style.Fill.BackgroundColor = XLColor.FromHtml(TotalFill);
             for (int c = firstColumn; c <= lastColumn; c++) DrawCell(sheet.Cell(row, c));
             sheet.Row(row).Height = 20;
@@ -1057,13 +1068,13 @@ namespace PayrollClient.Services
 
                 sheet.Cell(1, 1).Value = title;
                 sheet.Range(1, 1, 1, 8).Merge();
-                sheet.Cell(1, 1).Style.Font.SetFontName("Arial").SetFontSize(15).SetBold();
+                SetFont(sheet.Cell(1, 1).Style, 15, true);
                 sheet.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
                 sheet.Cell(2, 1).Value = string.Format("Сотрудник: {0}   •   Период: {1}   •   Сформирован: {2}",
                     fullName, period, DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
                 sheet.Range(2, 1, 2, 8).Merge();
-                sheet.Cell(2, 1).Style.Font.SetFontName("Arial").SetFontSize(9.5);
+                SetFont(sheet.Cell(2, 1).Style, 9.5);
                 sheet.Cell(2, 1).Style.Font.FontColor = XLColor.FromHtml("#5B6770");
                 sheet.Cell(2, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
@@ -1093,7 +1104,7 @@ namespace PayrollClient.Services
             // --- Начисления ---
             sheet.Cell(line, firstColumn).Value = "НАЧИСЛЕНО";
             sheet.Range(line, firstColumn, line, lastColumn).Merge();
-            sheet.Cell(line, firstColumn).Style.Font.SetFontName("Arial").SetFontSize(11).SetBold();
+            SetFont(sheet.Cell(line, firstColumn).Style, 11, true);
             sheet.Cell(line, firstColumn).Style.Fill.BackgroundColor = XLColor.FromHtml(SubHeaderFill);
             sheet.Cell(line, firstColumn).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
             sheet.Row(line).Height = 22;
@@ -1182,7 +1193,7 @@ namespace PayrollClient.Services
             sheet.Cell(line, 7).Value = net;
             sheet.Cell(line, 7).Style.NumberFormat.Format = "#,##0.00";
             IXLRange total = sheet.Range(line, 1, line, lastColumn);
-            total.Style.Font.SetFontName("Arial").SetFontSize(12).SetBold();
+            SetFont(total.Style, 12, true);
             total.Style.Fill.BackgroundColor = XLColor.FromHtml(SubHeaderFill);
             total.Style.Border.OutsideBorder = XLBorderStyleValues.Medium;
             total.Style.Border.OutsideBorderColor = XLColor.FromHtml(HeaderFill);
@@ -1225,7 +1236,7 @@ namespace PayrollClient.Services
             sheet.Cell(line, 1).Value = string.Format("Для расчёта подоходного налога за {0} {1}:",
                 MonthNames[month - 1].ToLower(), year);
             sheet.Range(line, 1, line, lastColumn).Merge();
-            sheet.Cell(line, 1).Style.Font.SetFontName("Arial").SetFontSize(10.5).SetBold();
+            SetFont(sheet.Cell(line, 1).Style, 10.5, true);
             line++;
 
             string[,] taxRows =
@@ -1293,7 +1304,7 @@ namespace PayrollClient.Services
             line++;
             sheet.Cell(line, 1).Value = "Аванс выплачивается в середине месяца; окончательный расчёт — по итогам месяца.";
             sheet.Range(line, 1, line, lastColumn).Merge();
-            sheet.Cell(line, 1).Style.Font.SetFontName("Arial").SetFontSize(9);
+            SetFont(sheet.Cell(line, 1).Style, 9);
             sheet.Cell(line, 1).Style.Font.FontColor = XLColor.FromHtml("#5B6770");
             sheet.Cell(line, 1).Style.Alignment.WrapText = true;
 
@@ -1308,7 +1319,10 @@ namespace PayrollClient.Services
             sheet.Column(lastColumn).Width = 16;
 
             sheet.SheetView.FreezeRows(firstDataRow - 1);
-            sheet.PageSetup.PrintAreas.Add(1, 1, sheet.LastRowUsed().RowNumber(), lastColumn);
+
+            IXLRow lastUsed = sheet.LastRowUsed();
+            int lastRow = lastUsed == null ? firstDataRow : lastUsed.RowNumber();
+            sheet.PageSetup.PrintAreas.Add(1, 1, lastRow, lastColumn);
         }
 
         private static string Text(System.Data.DataRow row, string column)
