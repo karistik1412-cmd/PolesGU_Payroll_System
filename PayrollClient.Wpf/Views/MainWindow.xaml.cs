@@ -290,6 +290,18 @@ namespace PayrollClient.Views
             LoadCurrentScreen();
         }
 
+        // Перезагрузка открытого раздела после смены периода
+        private void LoadCurrentScreen()
+        {
+            RefreshStageHint();
+
+            if (navHome.IsChecked == true) ShowHomeScreen();
+            else if (navEmployees.IsChecked == true) LoadEmployees();
+            else if (navTimesheet.IsChecked == true) LoadTimesheet();
+            else if (navPayroll.IsChecked == true) LoadPayroll();
+            else if (navUsers.IsChecked == true) LoadUsers();
+        }
+
         private void OnSearchChanged(object sender, TextChangedEventArgs e)
         {
             if (navEmployees.IsChecked == true) ApplyEmployeeFilter();
