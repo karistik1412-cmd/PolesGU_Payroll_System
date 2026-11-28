@@ -114,35 +114,41 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- Строка 1: подпись — только для периода («Месяц:»).
-                             У поиска подпись своя, иначе получалось «Поиск: Поиск:». -->
+                        <!-- Строка 1: подпись — только для периода («Дата:»).
+                             У поиска подсказка выводится внутри поля. -->
                         <TextBlock x:Name="lblMonthCaption" Grid.Row="0" Grid.Column="0"
                                    Style="{StaticResource FieldLabel}"
                                    Margin="0,0,8,0" VerticalAlignment="Center" />
 
-                        <!-- Строка 1: поля периода или поиска (на экране видно что-то одно) -->
-                        <Grid Grid.Row="0" Grid.Column="1">
-                            <!-- Один селектор периода вместо отдельных «Месяц» и «Год» -->
+                        <!-- Строка 1: поля периода и поиска стоят рядом и прижаты влево -->
+                        <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
+                                    HorizontalAlignment="Left">
+                            <!-- Период выбирается в два шага: сначала год, затем месяц.
+                                 Месяцы будущего года в списке отсутствуют, поэтому
+                                 выбрать ещё не наступивший период нельзя. -->
                             <StackPanel x:Name="periodPanel" Orientation="Horizontal" VerticalAlignment="Center">
-                                <ComboBox x:Name="cmbPeriod" Style="{StaticResource AppComboBox}"
-                                          Width="230" SelectionChanged="OnPeriodChanged" />
+                                <ComboBox x:Name="cmbYear" Style="{StaticResource AppComboBox}"
+                                          Width="96" SelectionChanged="OnYearChanged" />
+                                <ComboBox x:Name="cmbMonth" Style="{StaticResource AppComboBox}"
+                                          Width="150" Margin="8,0,0,0"
+                                          SelectionChanged="OnMonthChanged" />
                             </StackPanel>
 
                             <!-- Поиск: подсказка «Поиск» выводится внутри поля (Tag)
                                  и исчезает при вводе первого символа. Внешняя подпись
                                  не нужна — раньше она оставалась без поля рядом. -->
                             <StackPanel x:Name="searchPanel" Orientation="Horizontal" VerticalAlignment="Center"
-                                        HorizontalAlignment="Right" Visibility="Collapsed">
+                                        Margin="10,0,0,0" HorizontalAlignment="Left" Visibility="Collapsed">
                                 <TextBox x:Name="txtSearch" Style="{StaticResource SearchTextBox}"
                                          Width="260" Tag="Поиск"
                                          TextChanged="OnSearchChanged" />
                             </StackPanel>
-                        </Grid>
+                        </StackPanel>
 
                         <!-- Строка 2: кнопки действий.
-                             Начинаются на одном уровне с полем ввода: слева стоит
-                             подпись («Поиск:» / «Месяц:»), её ширина — это Column 0. -->
-                        <ScrollViewer Grid.Row="1" Grid.Column="1" Margin="0,10,0,0"
+                             Начинаются там же, где подпись («Дата:» / «Поиск:»),
+                             то есть у левого края панели. -->
+                        <ScrollViewer Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,10,0,0"
                                       HorizontalScrollBarVisibility="Auto"
                                       VerticalScrollBarVisibility="Disabled">
                             <StackPanel x:Name="actionBar" Orientation="Horizontal" />

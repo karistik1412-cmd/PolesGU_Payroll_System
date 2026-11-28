@@ -95,6 +95,7 @@
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
     <Reference Include="System.Xaml" />
+    <Reference Include="ReachFramework" />
     <Reference Include="WindowsBase" />
     <Reference Include="UIAutomationProvider" />
     <Reference Include="UIAutomationTypes" />
@@ -123,6 +124,14 @@
     </Compile>
     <Compile Include="Views\EmployeeEditorWindow.xaml.cs">
       <DependentUpon>EmployeeEditorWindow.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Views\ChartPrintPreviewWindow.xaml.cs">
+      <DependentUpon>ChartPrintPreviewWindow.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="Views\EmployeePickerWindow.xaml.cs">
+      <DependentUpon>EmployeePickerWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="Views\UserEditorWindow.xaml.cs">
@@ -154,6 +163,14 @@
       <SubType>Designer</SubType>
     </Page>
     <Page Include="Views\EmployeeEditorWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Views\ChartPrintPreviewWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Views\EmployeePickerWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
