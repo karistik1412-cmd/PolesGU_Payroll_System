@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -13,6 +13,7 @@ namespace PayrollClient.Views
     public partial class ChartPrintPreviewWindow : Window
     {
         private readonly FixedDocument _document;
+        private readonly DocumentViewer _viewer;
 
         public ChartPrintPreviewWindow(FixedDocument document)
         {
@@ -24,15 +25,26 @@ namespace PayrollClient.Views
             btnCancel.Content = Localization.T("common.close");
             btnPrint.Content = Localization.T("chart.printNow");
 
+            // DocumentViewer создаётся в коде, а не в XAML: у него есть
+            // собственные панели инструментов (масштаб, поиск по документу,
+            // разметка страниц), и кнопка «Поиск» только мешала — ничего
+            // не находила. Здесь он собран «чистым»: без панели инструментов.
+            _viewer = new DocumentViewer
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Background = System.Windows.Media.Brushes.White
+            };
+            viewerHost.Child = _viewer;
+
             Loaded += OnLoaded;
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            // DocumentViewer принимает документ постраничной разметки напрямую,
-            // без промежуточного XPS-файла.
-            if (_document != null) preview.Document = _document;
+            if (_document != null) _viewer.Document = _document;
 
+            // Кнопка «показать весь лист» + масштаб под окно
             Dispatcher.BeginInvoke(new Action(FitWholePage),
                 System.Windows.Threading.DispatcherPriority.Loaded);
         }
@@ -43,21 +55,21 @@ namespace PayrollClient.Views
         {
             try
             {
-                if (preview.Document == null) return;
+                if (_document == null) return;
 
-                double availableWidth = preview.ActualWidth;
-                double availableHeight = preview.ActualHeight;
+                double availableWidth = _viewer.ActualWidth;
+                double availableHeight = _viewer.ActualHeight;
                 if (availableWidth <= 0 || availableHeight <= 0) return;
 
                 Size page = _document.DocumentPaginator.PageSize;
                 if (page.Width <= 0 || page.Height <= 0) return;
 
-                // Небольшой отступ, чтобы лист не упирался в края окна
+                // Небольшой отступ, чтобы лист не упирался в края
                 double scale = Math.Min(availableWidth / page.Width, availableHeight / page.Height);
                 scale = Math.Min(scale * 0.94, 1.0);
                 if (scale <= 0) return;
 
-                preview.Zoom = scale * 100.0;
+                _viewer.Zoom = scale * 100.0;
             }
             catch (Exception)
             {

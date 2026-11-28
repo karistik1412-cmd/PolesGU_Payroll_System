@@ -18,8 +18,10 @@
         <TextBlock x:Name="lblHint" Grid.Row="0"
                    Style="{StaticResource HintText}" Margin="0,0,0,10" TextWrapping="Wrap" />
 
+        <!-- Содержимое просмотра создаётся в коде: DocumentViewer — со своей
+             панелью инструментов и поиском по документу, она только мешала. -->
         <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
-            <DocumentViewer x:Name="preview" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" />
+            <Border x:Name="viewerHost" Background="White" />
         </Border>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
