@@ -331,24 +331,20 @@ namespace PayrollClient.Views
         {
             actionBar.Children.Clear();
 
-            // В панели одна колонка под поля: на «Главной» это период,
-            // на «Сотрудниках» — поиск. Кнопки всегда стоят под ней.
-            periodPanel.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
+            // Порядок на всех экранах одинаковый: сначала поиск, затем дата.
+            // Если поиска нет (например, «Главная»), строка начинается с даты.
             searchPanel.Visibility = showSearch ? Visibility.Visible : Visibility.Collapsed;
+            periodPanel.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
 
-            // Слева подпись нужна только для периода («Дата:»).
-            // У поиска подсказка выводится внутри самого поля, поэтому
-            // внешняя подпись не показывается вовсе.
-            if (showPeriod)
-            {
-                lblMonthCaption.Text = Localization.T("common.date") + ":";
-                lblMonthCaption.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                lblMonthCaption.Text = string.Empty;
-                lblMonthCaption.Visibility = Visibility.Collapsed;
-            }
+            // Подпись «Дата:» стоит слева от всего ряда, как раньше — её ширину
+            // занимает колонка 0. Когда даты на экране нет, подпись убирается,
+            // и поиск сдвигается к самому левому краю.
+            lblMonthCaption.Text = showPeriod ? Localization.T("common.date") + ":" : string.Empty;
+            lblMonthCaption.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
+
+            // Без даты подписи нет — поиск занимает и её колонку, чтобы стоять у края
+            Grid.SetColumn(fieldsRow, showPeriod ? 1 : 0);
+            Grid.SetColumnSpan(fieldsRow, showPeriod ? 1 : 2);
         }
 
         private Border CreateCard(string title, string subtitle, out StackPanel body)
@@ -868,12 +864,14 @@ namespace PayrollClient.Views
             {
                 // Если сотрудников много, график становится шире карточки:
                 // тогда появляется горизонтальная прокрутка, а ФИО не наезжают.
-                inner.Children.Add(new ScrollViewer
+                ScrollViewer scroller = new ScrollViewer
                 {
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     Content = chart
-                });
+                };
+                Grid.SetRow(scroller, 1);   // та же строка, что и у самого графика
+                inner.Children.Add(scroller);
             }
             else
             {
@@ -1407,6 +1405,13 @@ namespace PayrollClient.Views
                 _originalColumns[safe] = column.ColumnName;
                 column.ColumnName = safe;
             }
+        }
+
+        // Исходное (серверное) имя колонки — с запятыми и единицами измерения
+        private string OriginalColumnName(string safeName)
+        {
+            string name;
+            return _originalColumns.TryGetValue(safeName, out name) ? name : safeName;
         }
 
         // Возвращает таблице исходные имена колонок — для отправки на сервер
@@ -2392,7 +2397,11 @@ namespace PayrollClient.Views
 
             try
             {
-                ExcelTimesheetService.ExportPayrollTable(_payrollResult, dialog.FileName);
+                // На лист выводим «красивые» подписи колонок — с запятыми и единицами
+                string[] headers = _payrollResult.Columns.Cast<DataColumn>()
+                    .Select(c => OriginalColumnName(c.ColumnName)).ToArray();
+                ExcelTimesheetService.ExportPayrollTable(_payrollResult, dialog.FileName, headers,
+                    _selectedMonth, _selectedYear);
                 MessageBox.Show(Localization.T("payroll.exported"), Localization.T("common.done"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
             }
