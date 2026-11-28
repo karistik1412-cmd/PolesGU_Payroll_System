@@ -100,9 +100,9 @@
                 <Border x:Name="toolbarCard" Grid.Row="0" Style="{StaticResource CardTight}"
                         Padding="16,12" Margin="0,0,0,12">
                     <!--
-                        Колонка 0 — подпись («Месяц:» / «Поиск:»), колонка 1 — сами поля.
-                        Кнопки стоят в колонке 1 второй строки, поэтому всегда оказываются
-                        ровно под полями периода, независимо от длины подписи и языка.
+                        Первая строка — поиск и дата в одном ряду слева направо:
+                        сначала поиск, затем подпись «Дата:» и поле периода.
+                        Вторая строка — кнопки действий, тоже от левого края.
                     -->
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -114,16 +114,12 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- Строка 1: подпись нужна только там, где есть поле периода
-                             («Дата:»). На «Сотрудниках» и «Пользователях» строка
-                             начинается сразу с поиска. -->
-                        <TextBlock x:Name="lblMonthCaption" Grid.Row="0" Grid.Column="0"
-                                   Style="{StaticResource FieldLabel}"
-                                   Margin="0,0,8,0" VerticalAlignment="Center" />
-
-                        <!-- Строка 1: первой всегда идёт поиск, затем дата -->
-                        <StackPanel x:Name="fieldsRow" Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
-                                    HorizontalAlignment="Left">
+                        <!-- Строка 1: порядок одинаковый на всех экранах —
+                             сначала поиск, затем «Дата:» с полем периода.
+                             Подпись стоит прямо перед полем, а не в отдельной
+                             колонке слева, поэтому не «отрывается» от даты. -->
+                        <StackPanel x:Name="fieldsRow" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2"
+                                    Orientation="Horizontal" HorizontalAlignment="Left">
                             <!-- Поиск: подсказка «Поиск» выводится внутри поля (Tag)
                                  и исчезает при вводе первого символа. Внешняя подпись
                                  не нужна — раньше она оставалась без поля рядом. -->
@@ -134,23 +130,15 @@
                                          TextChanged="OnSearchChanged" />
                             </StackPanel>
 
-                            <!-- Период выбирается в два шага: сначала год, затем месяц.
-                                 Обе части стоят в одной рамке без зазора и выглядят
-                                 как одно поле даты. Месяцы будущего года в списке
-                                 отсутствуют — выбрать ещё не наступивший период нельзя. -->
-                            <Border x:Name="periodPanel" BorderBrush="{StaticResource Border}"
-                                    BorderThickness="1" CornerRadius="4" Background="{StaticResource CardBg}"
-                                    HorizontalAlignment="Left" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal">
-                                    <ComboBox x:Name="cmbYear" Style="{StaticResource AppComboBox}"
-                                              Width="92" BorderThickness="0" Background="Transparent"
-                                              SelectionChanged="OnYearChanged" />
-                                    <Border Width="1" Background="{StaticResource Border}" Margin="0,4,0,4" />
-                                    <ComboBox x:Name="cmbMonth" Style="{StaticResource AppComboBox}"
-                                              Width="148" BorderThickness="0" Background="Transparent"
-                                              SelectionChanged="OnMonthChanged" />
-                                </StackPanel>
-                            </Border>
+                            <TextBlock x:Name="lblMonthCaption" Style="{StaticResource FieldLabel}"
+                                       Margin="0,0,8,0" VerticalAlignment="Center" />
+
+                            <!-- Период — одно поле: в раскрытом списке сначала идёт год
+                                 (заголовок), под ним месяцы этого года. Будущих
+                                 месяцев и годов в списке нет, поэтому выбрать
+                                 ещё не наступивший период нельзя. -->
+                            <ComboBox x:Name="cmbPeriod" Style="{StaticResource AppComboBox}"
+                                      Width="250" SelectionChanged="OnPeriodChanged" />
                         </StackPanel>
 
                         <!-- Строка 2: кнопки действий.

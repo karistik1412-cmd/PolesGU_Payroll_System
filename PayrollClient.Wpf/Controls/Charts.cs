@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Windows.Shapes;
 using PayrollClient.Services;
 using Localization = PayrollClient.Services.Localization; // снимает конфликт с System.Windows.Localization
@@ -53,6 +54,16 @@ namespace PayrollClient.Controls
             _empty = CreateEmptyLabel();
             Children.Add(_empty);
             SizeChanged += (s, e) => Redraw();
+
+            // Данные могли прийти раньше, чем график получил размер: тогда
+            // отрисовка молча выходила по нулевой ширине, и график оставался
+            // пустым. Повторяем отрисовку, когда размер уже известен.
+            Loaded += (s, e) =>
+            {
+                Redraw();
+                Dispatcher.BeginInvoke(new Action(Redraw),
+                    DispatcherPriority.Loaded);
+            };
         }
 
         public static TextBlock CreateEmptyLabel()
@@ -97,7 +108,7 @@ namespace PayrollClient.Controls
 
             double width = ActualWidth;
             double height = ActualHeight;
-            if (width < 40 || height < 40) return;
+            if (width < 20 || height < 20) return;
 
             Brush muted = (Brush)Application.Current.Resources["ChartMuted"];
             Brush mutedBorder = (Brush)Application.Current.Resources["Border"];
@@ -205,6 +216,16 @@ namespace PayrollClient.Controls
             _empty = DepartmentBarChart.CreateEmptyLabel();
             Children.Add(_empty);
             SizeChanged += (s, e) => Redraw();
+
+            // Данные могли прийти раньше, чем график получил размер: тогда
+            // отрисовка молча выходила по нулевой ширине, и график оставался
+            // пустым. Повторяем отрисовку, когда размер уже известен.
+            Loaded += (s, e) =>
+            {
+                Redraw();
+                Dispatcher.BeginInvoke(new Action(Redraw),
+                    DispatcherPriority.Loaded);
+            };
         }
 
         public void SetData(IEnumerable<SliceItem> slices)
@@ -234,7 +255,7 @@ namespace PayrollClient.Controls
 
             double width = ActualWidth;
             double height = ActualHeight;
-            if (width < 60 || height < 60) return;
+            if (width < 20 || height < 20) return;
 
             double legendWidth = Math.Min(width * 0.46, 230);
             double size = Math.Min(height, width - legendWidth) - 8;
@@ -384,6 +405,16 @@ namespace PayrollClient.Controls
             _empty = DepartmentBarChart.CreateEmptyLabel();
             Children.Add(_empty);
             SizeChanged += (s, e) => Redraw();
+
+            // Данные могли прийти раньше, чем график получил размер: тогда
+            // отрисовка молча выходила по нулевой ширине, и график оставался
+            // пустым. Повторяем отрисовку, когда размер уже известен.
+            Loaded += (s, e) =>
+            {
+                Redraw();
+                Dispatcher.BeginInvoke(new Action(Redraw),
+                    DispatcherPriority.Loaded);
+            };
         }
 
         public void SetData(double[] net, double[] gross, int currentMonth)
@@ -414,7 +445,7 @@ namespace PayrollClient.Controls
 
             double width = ActualWidth;
             double height = ActualHeight;
-            if (width < 80 || height < 60) return;
+            if (width < 20 || height < 20) return;
 
             Brush grid = (Brush)Application.Current.Resources["GridLine"];
             Brush primary = (Brush)Application.Current.Resources["ChartPrimary"];
@@ -588,6 +619,16 @@ namespace PayrollClient.Controls
             _empty = DepartmentBarChart.CreateEmptyLabel();
             Children.Add(_empty);
             SizeChanged += (s, e) => Redraw();
+
+            // Данные могли прийти раньше, чем график получил размер: тогда
+            // отрисовка молча выходила по нулевой ширине, и график оставался
+            // пустым. Повторяем отрисовку, когда размер уже известен.
+            Loaded += (s, e) =>
+            {
+                Redraw();
+                Dispatcher.BeginInvoke(new Action(Redraw),
+                    DispatcherPriority.Loaded);
+            };
         }
 
         public void SetData(IEnumerable<BarItem> items)
@@ -616,7 +657,7 @@ namespace PayrollClient.Controls
 
             double width = ActualWidth;
             double height = ActualHeight;
-            if (width < 80 || height < 60) return;
+            if (width < 20 || height < 20) return;
 
             Brush grid = (Brush)Application.Current.Resources["GridLine"];
             Brush muted = (Brush)Application.Current.Resources["ChartMuted"];

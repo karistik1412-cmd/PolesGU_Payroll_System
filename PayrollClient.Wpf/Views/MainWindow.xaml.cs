@@ -147,60 +147,50 @@ namespace PayrollClient.Views
         // Период выбирается в два шага: сначала год, затем месяц.
         // Годы и месяцы, которые ещё не наступили, в списки не попадают,
         // поэтому выбрать будущий период нельзя.
+        // Период — одно поле. В раскрытом списке видно, что сначала выбирается
+        // год: он идёт заголовком, под ним — месяцы этого года. Будущих годов
+        // и месяцев нет, поэтому выбрать ещё не наступивший период нельзя.
         private void BuildPeriodSelectors()
         {
             DateTime today = DateTime.Today;
             const int startYear = 2020;
 
-            _suppressPeriodChange = true;
-
-            cmbYear.Items.Clear();
-            for (int year = startYear; year <= today.Year; year++)
-            {
-                cmbYear.Items.Add(new ComboBoxItem
-                {
-                    Content = year.ToString(),
-                    Tag = year
-                });
-            }
-
-            // Выбранный в настройках год может быть недоступен — берём текущий
             if (_selectedYear < startYear || _selectedYear > today.Year) _selectedYear = today.Year;
-
-            BuildMonthList(_selectedYear);
-
             if (!PeriodExists(_selectedMonth, _selectedYear))
             {
                 _selectedYear = today.Year;
                 _selectedMonth = today.Month;
-                BuildMonthList(_selectedYear);
             }
 
-            SelectComboValue(cmbYear, _selectedYear);
-            SelectComboValue(cmbMonth, _selectedMonth);
-
-            _suppressPeriodChange = false;
-        }
-
-        // Список месяцев зависит от года: для текущего года — только по текущий месяц
-        private void BuildMonthList(int year)
-        {
-            DateTime today = DateTime.Today;
-            int lastMonth = year == today.Year ? today.Month
-                          : (year > today.Year ? 0 : 12);
-
-            bool wasSuppressed = _suppressPeriodChange;
             _suppressPeriodChange = true;
-            cmbMonth.Items.Clear();
-            for (int month = 1; month <= lastMonth; month++)
+
+            cmbPeriod.Items.Clear();
+            for (int year = today.Year; year >= startYear; year--)
             {
-                cmbMonth.Items.Add(new ComboBoxItem
+                int lastMonth = year == today.Year ? today.Month : 12;
+
+                ComboBoxItem header = new ComboBoxItem
                 {
-                    Content = Localization.T("month." + month),
-                    Tag = month
-                });
+                    Content = year + " г.",
+                    Tag = null,
+                    IsEnabled = false,
+                    FontWeight = FontWeights.SemiBold
+                };
+                header.Foreground = Res("TextSecondary");
+                cmbPeriod.Items.Add(header);
+
+                for (int month = lastMonth; month >= 1; month--)
+                {
+                    cmbPeriod.Items.Add(new ComboBoxItem
+                    {
+                        Content = "     " + Localization.T("month." + month),
+                        Tag = new PeriodValue(month, year)
+                    });
+                }
             }
-            _suppressPeriodChange = wasSuppressed;
+
+            SelectPeriod(_selectedMonth, _selectedYear);
+            _suppressPeriodChange = false;
         }
 
         private bool PeriodExists(int month, int year)
@@ -212,67 +202,51 @@ namespace PayrollClient.Views
             return true;
         }
 
-        // Выделяет в списке элемент с нужным значением (Tag)
-        private void SelectComboValue(ComboBox combo, int value)
+        // Период в списке: месяц + год
+        private class PeriodValue
         {
-            foreach (object raw in combo.Items)
+            public readonly int Month;
+            public readonly int Year;
+
+            public PeriodValue(int month, int year)
+            {
+                Month = month;
+                Year = year;
+            }
+        }
+
+        // Выбирает в списке нужный период и показывает его в свёрнутом поле
+        private void SelectPeriod(int month, int year)
+        {
+            if (!PeriodExists(month, year)) return;
+
+            foreach (object raw in cmbPeriod.Items)
             {
                 ComboBoxItem item = raw as ComboBoxItem;
-                if (item == null) continue;
-                if (item.Tag is int && (int)item.Tag == value)
-                {
-                    combo.SelectedItem = item;
-                    combo.SelectedIndex = combo.Items.IndexOf(item);
-                    return;
-                }
+                PeriodValue value = item == null ? null : item.Tag as PeriodValue;
+                if (value == null || value.Month != month || value.Year != year) continue;
+
+                int index = cmbPeriod.Items.IndexOf(item);
+                _suppressPeriodChange = true;
+                cmbPeriod.SelectedIndex = index;
+                _suppressPeriodChange = false;
+                return;
             }
-            combo.SelectedIndex = combo.Items.Count - 1;
         }
 
-        // Смена года перестраивает список месяцев
-        private void OnYearChanged(object sender, SelectionChangedEventArgs e)
+        private void OnPeriodChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_suppressPeriodChange) return;
 
-            ComboBoxItem item = cmbYear.SelectedItem as ComboBoxItem;
-            if (item == null || !(item.Tag is int)) return;
+            ComboBoxItem item = cmbPeriod.SelectedItem as ComboBoxItem;
+            PeriodValue value = item == null ? null : item.Tag as PeriodValue;
 
-            int year = (int)item.Tag;
-            if (year == _selectedYear) return;
+            // Нажатие на заголовок года ничего не меняет
+            if (value == null) return;
+            if (value.Month == _selectedMonth && value.Year == _selectedYear) return;
 
-            int wantedMonth = _selectedMonth;
-            _selectedYear = year;
-
-            BuildMonthList(year);
-
-            // Если такого месяца в выбранном году нет (например, декабрь
-            // при переходе на текущий год), берём последний доступный
-            if (!PeriodExists(wantedMonth, year))
-            {
-                ComboBoxItem last = cmbMonth.Items.Count > 0
-                    ? cmbMonth.Items[cmbMonth.Items.Count - 1] as ComboBoxItem : null;
-                wantedMonth = (last != null && last.Tag is int) ? (int)last.Tag : 1;
-            }
-
-            _selectedMonth = wantedMonth;
-            _suppressPeriodChange = true;
-            SelectComboValue(cmbMonth, _selectedMonth);
-            _suppressPeriodChange = false;
-
-            LoadCurrentScreen();
-        }
-
-        private void OnMonthChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_suppressPeriodChange) return;
-
-            ComboBoxItem item = cmbMonth.SelectedItem as ComboBoxItem;
-            if (item == null || !(item.Tag is int)) return;
-
-            int month = (int)item.Tag;
-            if (month == _selectedMonth) return;
-
-            _selectedMonth = month;
+            _selectedMonth = value.Month;
+            _selectedYear = value.Year;
             LoadCurrentScreen();
         }
 
@@ -334,17 +308,13 @@ namespace PayrollClient.Views
             // Порядок на всех экранах одинаковый: сначала поиск, затем дата.
             // Если поиска нет (например, «Главная»), строка начинается с даты.
             searchPanel.Visibility = showSearch ? Visibility.Visible : Visibility.Collapsed;
-            periodPanel.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
+            cmbPeriod.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
 
-            // Подпись «Дата:» стоит слева от всего ряда, как раньше — её ширину
-            // занимает колонка 0. Когда даты на экране нет, подпись убирается,
-            // и поиск сдвигается к самому левому краю.
-            lblMonthCaption.Text = showPeriod ? Localization.T("common.date") + ":" : string.Empty;
+            // Порядок в строке: сначала поиск, затем дата («Дата:» + поле периода).
+            // Подпись стоит прямо перед полем периода, поэтому её ширина входит
+            // в колонку с полями и ничего не сдвигает.
+            lblMonthCaption.Text = Localization.T("common.date") + ":";
             lblMonthCaption.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
-
-            // Без даты подписи нет — поиск занимает и её колонку, чтобы стоять у края
-            Grid.SetColumn(fieldsRow, showPeriod ? 1 : 0);
-            Grid.SetColumnSpan(fieldsRow, showPeriod ? 1 : 2);
         }
 
         private Border CreateCard(string title, string subtitle, out StackPanel body)
@@ -594,9 +564,11 @@ namespace PayrollClient.Views
         // Размер страницы — A4 в точках (96 dpi).
         private FixedDocument BuildChartDocument()
         {
-            const double pageWidth = 794;   // A4: 210 мм
-            const double pageHeight = 1123; // A4: 297 мм
-            const double margin = 40;
+            // A4 в точках (96 dpi). Поля по 30 pt: лист целиком виден в окне
+            // предпросмотра, а четыре графика помещаются на одной странице.
+            const double pageWidth = 794;   // 210 мм
+            const double pageHeight = 1123; // 297 мм
+            const double margin = 30;
 
             FixedDocument document = new FixedDocument();
             document.DocumentPaginator.PageSize = new Size(pageWidth, pageHeight);
@@ -608,47 +580,79 @@ namespace PayrollClient.Views
                 Background = Brushes.White
             };
 
-            StackPanel content = new StackPanel { Margin = new Thickness(margin) };
+            // Сетка 2×2: два графика в ряд — так они крупнее, чем в колонку
+            Grid content = new Grid { Margin = new Thickness(margin) };
+            content.ColumnDefinitions.Add(new ColumnDefinition());
+            content.ColumnDefinitions.Add(new ColumnDefinition());
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });  // заголовок
+            content.RowDefinitions.Add(new RowDefinition());                             // графики
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });  // итог
 
-            content.Children.Add(new TextBlock
+            TextBlock title = new TextBlock
             {
                 Text = Localization.T("chart.printTitle"),
-                FontSize = 18,
+                FontSize = 17,
                 FontWeight = FontWeights.Bold,
-                Foreground = Brushes.Black,
-                Margin = new Thickness(0, 0, 0, 4)
-            });
+                Foreground = Brushes.Black
+            };
+            Grid.SetRow(title, 0);
+            Grid.SetColumnSpan(title, 2);
+            content.Children.Add(title);
 
-            content.Children.Add(new TextBlock
+            TextBlock period = new TextBlock
             {
                 Text = string.Format("{0} {1} г.", MonthName(_selectedMonth), _selectedYear),
-                FontSize = 12,
+                FontSize = 11,
                 Foreground = Brushes.DimGray,
-                Margin = new Thickness(0, 0, 0, 12)
-            });
+                Margin = new Thickness(0, 2, 0, 8)
+            };
+            Grid.SetRow(period, 0);
+            Grid.SetColumnSpan(period, 2);
+            period.VerticalAlignment = VerticalAlignment.Bottom;
+            content.Children.Add(period);
 
-            content.Children.Add(PrintChartBlock(Localization.T("chart.title1"), 1, 330));
-            content.Children.Add(PrintChartBlock(Localization.T("chart.title2"), 2, 330));
-            content.Children.Add(PrintChartBlock(Localization.T("chart.title3"), 3, 330));
-            content.Children.Add(PrintChartBlock(Localization.T("chart.title4"), 4, 330));
+            Grid charts = new Grid { Margin = new Thickness(0, 14, 0, 0) };
+            charts.ColumnDefinitions.Add(new ColumnDefinition());
+            charts.ColumnDefinitions.Add(new ColumnDefinition());
+            charts.RowDefinitions.Add(new RowDefinition());
+            charts.RowDefinitions.Add(new RowDefinition());
+
+            int[,] layout = { { 1, 0, 0 }, { 2, 0, 1 }, { 3, 1, 0 }, { 4, 1, 1 } };
+            for (int i = 0; i < 4; i++)
+            {
+                Border cell = PrintChartBlock(Localization.T("chart.title" + layout[i, 0]), layout[i, 0]);
+                Grid.SetRow(cell, layout[i, 1]);
+                Grid.SetColumn(cell, layout[i, 2]);
+                charts.Children.Add(cell);
+            }
+
+            Grid.SetRow(charts, 1);
+            Grid.SetColumnSpan(charts, 2);
+            content.Children.Add(charts);
 
             if (!string.IsNullOrWhiteSpace(_homeFooter))
             {
-                content.Children.Add(new TextBlock
+                TextBlock footer = new TextBlock
                 {
                     Text = _homeFooter,
-                    FontSize = 10,
+                    FontSize = 9,
                     Foreground = Brushes.Black,
                     Margin = new Thickness(0, 10, 0, 0),
                     TextWrapping = TextWrapping.Wrap
-                });
+                };
+                Grid.SetRow(footer, 2);
+                Grid.SetColumnSpan(footer, 2);
+                content.Children.Add(footer);
             }
 
-            content.Measure(new Size(pageWidth - margin * 2, double.PositiveInfinity));
-            content.Arrange(new Rect(0, 0, pageWidth - margin * 2, content.DesiredSize.Height));
-            content.UpdateLayout();
-
             page.Children.Add(content);
+
+            // Размечаем страницу заранее: графики строят рисунок по фактическому
+            // размеру, а без Measure/Arrange он нулевой и рисунок не появляется.
+            Size pageSize = new Size(pageWidth, pageHeight);
+            page.Measure(pageSize);
+            page.Arrange(new Rect(pageSize));
+            page.UpdateLayout();
 
             // PageContent наполняется через IAddChild — так же, как в XAML:
             // свойства Child у него нет.
@@ -662,37 +666,49 @@ namespace PayrollClient.Views
         // Блок графика для печати: подпись и отдельная копия графика.
         // Копия нужна, чтобы не переносить графики с экрана на лист: они
         // остаются на своих местах, а на бумаге строятся заново в нужном размере.
-        private FrameworkElement PrintChartBlock(string title, int kind, double height)
+        private Border PrintChartBlock(string title, int kind)
         {
-            StackPanel block = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            Grid block = new Grid { Margin = new Thickness(4) };
+            block.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            block.RowDefinitions.Add(new RowDefinition());
 
-            block.Children.Add(new TextBlock
+            TextBlock caption = new TextBlock
             {
                 Text = title,
-                FontSize = 11,
+                FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.Black,
-                Margin = new Thickness(0, 0, 0, 4)
-            });
+                Margin = new Thickness(0, 0, 0, 3),
+                TextWrapping = TextWrapping.Wrap
+            };
+            Grid.SetRow(caption, 0);
+            block.Children.Add(caption);
 
             FrameworkElement copy = CreatePrintChartCopy(kind);
             if (copy != null)
             {
-                Border frame = new Border
-                {
-                    BorderBrush = Brushes.LightGray,
-                    BorderThickness = new Thickness(1),
-                    Height = height,
-                    Child = copy
-                };
-                block.Children.Add(frame);
+                // Копия строится заново в размере ячейки: на экране график
+                // мог быть другого размера, а на листе он должен заполнить место.
+                copy.HorizontalAlignment = HorizontalAlignment.Stretch;
+                copy.VerticalAlignment = VerticalAlignment.Stretch;
+                Grid.SetRow(copy, 1);
+                block.Children.Add(copy);
             }
 
-            return block;
+            return new Border
+            {
+                BorderBrush = Brushes.Gainsboro,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(4),
+                Child = block
+            };
         }
 
         // Новый экземпляр того же графика с теми же данными
-        // kind: 1 — по кафедрам, 2 — структура фонда, 3 — динамика, 4 — часы
+        // kind: 1 — по кафедрам, 2 — структура фонда, 3 — динамика, 4 — часы.
+        // Данные подставляются всегда: если сотрудники для графика часов не
+        // выбраны, берутся все, а для 3-го графика — весь год, а не только
+        // месяцы, где уже были начисления.
         private FrameworkElement CreatePrintChartCopy(int kind)
         {
             if (kind == 4)
@@ -701,28 +717,30 @@ namespace PayrollClient.Views
                 IEnumerable<BarItem> items = _hoursFilter.Count == 0
                     ? _hoursData
                     : _hoursData.Where(i => _hoursFilter.Any(n => string.Equals(n, i.Label, StringComparison.OrdinalIgnoreCase)));
-                copy.SetData(items);
+                if (items != null && items.Any()) copy.SetData(items);
                 return copy;
             }
 
             if (kind == 1)
             {
                 DepartmentBarChart copy = new DepartmentBarChart();
-                if (_deptChartData != null) copy.SetData(_deptChartData);
+                if (_deptChartData != null && _deptChartData.Count > 0) copy.SetData(_deptChartData);
                 return copy;
             }
 
             if (kind == 2)
             {
                 DoughnutChart copy = new DoughnutChart();
-                if (_structureData != null) copy.SetData(_structureData);
+                if (_structureData != null && _structureData.Count > 0) copy.SetData(_structureData);
                 return copy;
             }
 
             if (kind == 3)
             {
                 TrendChart copy = new TrendChart();
-                if (_trendNet != null && _trendGross != null) copy.SetData(_trendNet, _trendGross, _selectedMonth);
+                double[] net = _trendNet ?? new double[12];
+                double[] gross = _trendGross ?? new double[12];
+                copy.SetData(net, gross, _selectedMonth);
                 return copy;
             }
 
