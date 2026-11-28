@@ -95,7 +95,6 @@
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
     <Reference Include="System.Xaml" />
-    <Reference Include="ReachFramework" />
     <Reference Include="WindowsBase" />
     <Reference Include="UIAutomationProvider" />
     <Reference Include="UIAutomationTypes" />
