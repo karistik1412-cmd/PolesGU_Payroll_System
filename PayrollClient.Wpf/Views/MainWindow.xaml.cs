@@ -654,7 +654,10 @@ namespace PayrollClient.Views
 
             page.Children.Add(content);
 
-            PageContent pageContent = new PageContent { Child = page };
+            // PageContent наполняется через IAddChild — так же, как в XAML:
+            // свойства Child у него нет.
+            PageContent pageContent = new PageContent();
+            ((System.Windows.Markup.IAddChild)pageContent).AddChild(page);
             document.Pages.Add(pageContent);
 
             return document;
