@@ -107,8 +107,15 @@ namespace PayrollClient.Services
             if (string.IsNullOrWhiteSpace(value)) return value ?? string.Empty;
             string trimmed = value.Trim();
 
-            // 0) Роли («Бухгалтер» → «Accountant» / «Бухгалтар») — они хранятся отдельно от таблиц
-            if (IsRoleName(trimmed)) return RoleText(RoleFromText(trimmed));
+            // 0) Роли («Бухгалтер» → «Accountant» / «Бухгалтар») — они хранятся отдельно от таблиц.
+            //    Роль «Сотрудник» упразднена: устаревшие записи показываем
+            //    как «Экономист» (бухгалтер считает, экономист подводит итоги).
+            if (IsRoleName(trimmed))
+            {
+                string role = RoleFromText(trimmed);
+                if (role == "Сотрудник") role = "Экономист";
+                return RoleText(role);
+            }
 
             // 1) Прямой поиск по ключу вида "val.pos.docent"
             string direct = Lookup(trimmed);
@@ -208,6 +215,7 @@ namespace PayrollClient.Services
             "chart.noData", "Нет данных для построения графика.",
             "chart.emptyMonth", "Нет сохранённых расчётов за выбранный месяц.\nСохраните расчёт во вкладке «Расчёт зарплаты».",
             "chart.emptyYear", "За выбранный год пока нет сохранённых расчётов.\nСохраните расчёт хотя бы за один месяц.",
+            "chart.emptyHoursData", "Графики 1–3 строятся по сохранённым расчётам (их пока нет), а график 4 — по табелю учёта рабочего времени, поэтому часы видны.",
             "chart.emptyEmployees", "В базе пока нет сотрудников для построения графика.",
             "chart.total", "Всего: {0} р.",
             "chart.legendNet", "К выплате",
@@ -554,6 +562,7 @@ namespace PayrollClient.Services
             "chart.noData", "No data to build the chart.",
             "chart.emptyMonth", "No saved calculations for the selected month.\nSave a calculation on the «Payroll» screen.",
             "chart.emptyYear", "No saved calculations for the selected year yet.\nSave a calculation for at least one month.",
+            "chart.emptyHoursData", "Charts 1–3 are built from saved calculations (none yet), while chart 4 uses the timesheet, so hours are shown.",
             "chart.emptyEmployees", "There are no employees in the database yet.",
             "chart.total", "Total: {0} BYN",
             "chart.legendNet", "Net payable",
@@ -900,6 +909,7 @@ namespace PayrollClient.Services
             "chart.noData", "Няма даных для пабудовы графіка.",
             "chart.emptyMonth", "Няма захаваных разлікаў за выбраны месяц.\nЗахавайце разлік на ўкладцы «Разлік зарплаты».",
             "chart.emptyYear", "За выбраны год пакуль няма захаваных разлікаў.\nЗахавайце разлік хаця б за адзін месяц.",
+            "chart.emptyHoursData", "Графікі 1–3 будуюцца па захаваных разліках (іх пакуль няма), а графік 4 — па табелі ўліку працоўнага часу, таму гадзіны бачныя.",
             "chart.emptyEmployees", "У базе пакуль няма супрацоўнікаў.",
             "chart.total", "Усяго: {0} р.",
             "chart.legendNet", "Да выплаты",

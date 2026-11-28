@@ -47,7 +47,10 @@ namespace PayrollServer.Logic
                         economistId = Convert.ToInt32(value);
                     }
 
-                    string sql = @"UPDATE u SET u.RoleID = @newRole
+                    // В SQL Server нельзя писать SET u.RoleID при псевдониме:
+                    // столбец указывается без префикса, иначе — синтаксическая
+                    // ошибка, которую глушил catch и миграция не срабатывала.
+                    string sql = @"UPDATE u SET RoleID = @newRole
                                    FROM Users u
                                    JOIN Roles r ON u.RoleID = r.RoleID
                                    WHERE r.RoleName = N'Сотрудник'";
