@@ -133,15 +133,25 @@
                             <TextBlock x:Name="lblMonthCaption" Style="{StaticResource FieldLabel}"
                                        Margin="0,0,8,0" VerticalAlignment="Center" />
 
-                            <!-- Период выбирается в два шага в одном раскрывающемся
-                                 списке: сначала показываются годы, после выбора
-                                 года — месяцы. Выбрали месяц — список закрывается,
-                                 в поле остаётся выбранная дата.
+                            <!-- Дата: компактная кнопка с выбранным периодом.
+                                 Нажатие открывает меню: сначала годы (с текущего
+                                 и ниже), после выбора года меню сразу показывает
+                                 месяцы этого года. Выбрали месяц — меню закрывается,
+                                 на кнопке остаётся выбранная дата.
                                  Будущих годов и месяцев в списках нет. -->
-                            <ComboBox x:Name="cmbPeriod" Style="{StaticResource AppComboBox}"
-                                      Width="168" IsEditable="False" IsReadOnly="True"
-                                      SelectionChanged="OnPeriodChanged"
-                                      DropDownOpened="OnPeriodDropDownOpened" />
+                            <Button x:Name="btnPeriod" Style="{StaticResource GhostButton}"
+                                    Height="32" Padding="10,0" BorderThickness="1"
+                                    BorderBrush="{StaticResource Border}"
+                                    Background="{StaticResource CardBg}"
+                                    Foreground="{StaticResource TextPrimary}"
+                                    FontSize="12" HorizontalContentAlignment="Left"
+                                    Click="OnPeriodButtonClick">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="lblPeriodText" VerticalAlignment="Center" />
+                                    <TextBlock Text="▾" Margin="8,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{StaticResource TextSecondary}" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
 
                         <!-- Строка 2: кнопки действий.

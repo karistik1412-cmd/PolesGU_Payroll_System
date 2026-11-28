@@ -72,7 +72,6 @@ namespace PayrollClient.Views
         private bool _ready;
 
         // Подавление реакции на программную установку периода
-        private bool _suppressPeriodChange;
 
         // Текущая подпись выбранного этапа справа от кружков
         private TextBlock _stageHint;
@@ -148,11 +147,11 @@ namespace PayrollClient.Views
         // Период выбирается в два шага: сначала год, затем месяц.
         // Годы и месяцы, которые ещё не наступили, в списки не попадают,
         // поэтому выбрать будущий период нельзя.
-        // Период выбирается в два шага в одном списке:
-        //   шаг 1 — открыли список, показаны годы (с текущего и ниже);
-        //   шаг 2 — выбрали год, список сразу раскрывается снова, но уже
+        // Дата выбирается в два шага через меню кнопки:
+        //   шаг 1 — нажали кнопку, в меню годы (с текущего и ниже);
+        //   шаг 2 — выбрали год, меню сразу открывается снова, но уже
         //           с месяцами этого года;
-        //   шаг 3 — выбрали месяц, список закрывается, в поле остаётся дата.
+        //   шаг 3 — выбрали месяц, меню закрывается, на кнопке стоит дата.
         // Будущих годов и месяцев в списках нет.
         private void BuildPeriodSelectors()
         {
@@ -166,70 +165,7 @@ namespace PayrollClient.Views
                 _selectedMonth = today.Month;
             }
 
-            ShowYears();
             UpdatePeriodText();
-        }
-
-        // true — в списке сейчас годы, false — месяцы выбранного года
-        private bool _periodShowsYears = true;
-
-        private void ShowYears()
-        {
-            DateTime today = DateTime.Today;
-            const int startYear = 2020;
-
-            _suppressPeriodChange = true;
-            cmbPeriod.Items.Clear();
-
-            for (int year = today.Year; year >= startYear; year--)
-            {
-                cmbPeriod.Items.Add(new ComboBoxItem
-                {
-                    Content = year + " г.",
-                    Tag = new PeriodValue(0, year)
-                });
-            }
-
-            _periodShowsYears = true;
-            _suppressPeriodChange = false;
-            UpdatePeriodText();
-        }
-
-        private void ShowMonths(int year)
-        {
-            DateTime today = DateTime.Today;
-            int lastMonth = year == today.Year ? today.Month : (year > today.Year ? 0 : 12);
-
-            _suppressPeriodChange = true;
-            cmbPeriod.Items.Clear();
-
-            for (int month = lastMonth; month >= 1; month--)
-            {
-                cmbPeriod.Items.Add(new ComboBoxItem
-                {
-                    Content = Localization.T("month." + month),
-                    Tag = new PeriodValue(month, year)
-                });
-            }
-
-            _periodShowsYears = false;
-            _suppressPeriodChange = false;
-            UpdatePeriodText();
-        }
-
-        // В свёрнутом виде видно выбранную дату (или год, если выбирается год)
-        private void UpdatePeriodText()
-        {
-            string text = _periodShowsYears
-                ? _selectedYear + " г."
-                : string.Format("{0} {1}", Localization.T("month." + _selectedMonth), _selectedYear);
-
-            ComboBoxItem item = new ComboBoxItem { Content = text };
-            _suppressPeriodChange = true;
-            cmbPeriod.Items.Insert(0, item);
-            cmbPeriod.SelectedIndex = 0;
-            cmbPeriod.Items.Remove(item);
-            _suppressPeriodChange = false;
         }
 
         private bool PeriodExists(int month, int year)
@@ -241,53 +177,77 @@ namespace PayrollClient.Views
             return true;
         }
 
-        // Период в списке: месяц + год (Month = 0 — выбран только год)
-        private class PeriodValue
+        // На кнопке — выбранная дата
+        private void UpdatePeriodText()
         {
-            public readonly int Month;
-            public readonly int Year;
-
-            public PeriodValue(int month, int year)
-            {
-                Month = month;
-                Year = year;
-            }
+            lblPeriodText.Text = string.Format("{0} {1}",
+                Localization.T("month." + _selectedMonth), _selectedYear);
         }
 
-        // Открыли список — начинаем всегда с годов
-        private void OnPeriodDropDownOpened(object sender, EventArgs e)
+        // Открывает меню с годами
+        private void OnPeriodButtonClick(object sender, RoutedEventArgs e)
         {
-            if (!_periodShowsYears) ShowYears();
+            ContextMenu menu = BuildYearMenu();
+            menu.PlacementTarget = btnPeriod;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
         }
 
-        private void OnPeriodChanged(object sender, SelectionChangedEventArgs e)
+        private ContextMenu BuildYearMenu()
         {
-            if (_suppressPeriodChange) return;
+            DateTime today = DateTime.Today;
+            const int startYear = 2020;
 
-            ComboBoxItem item = cmbPeriod.SelectedItem as ComboBoxItem;
-            PeriodValue value = item == null ? null : item.Tag as PeriodValue;
-            if (value == null) return;
-
-            if (_periodShowsYears)
+            ContextMenu menu = new ContextMenu();
+            foreach (int year in Enumerable.Range(startYear, today.Year - startYear + 1).Reverse())
             {
-                // Выбрали год — показываем его месяцы и сразу раскрываем список
-                _selectedYear = value.Year;
-                ShowMonths(value.Year);
-
-                Dispatcher.BeginInvoke(new Action(() =>
+                int chosen = year;
+                MenuItem item = new MenuItem
                 {
-                    cmbPeriod.IsDropDownOpen = true;
-                }), DispatcherPriority.Input);
-                return;
+                    Header = chosen + " г.",
+                    FontWeight = chosen == _selectedYear ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                item.Click += (s, e) =>
+                {
+                    _selectedYear = chosen;
+
+                    // Сразу показываем месяцы этого года — без лишнего нажатия
+                    ContextMenu months = BuildMonthMenu(chosen);
+                    months.PlacementTarget = btnPeriod;
+                    months.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                    months.IsOpen = true;
+                };
+                menu.Items.Add(item);
             }
+            return menu;
+        }
 
-            // Выбрали месяц — список закрывается, поле показывает дату
-            if (value.Month == _selectedMonth && value.Year == _selectedYear) return;
+        private ContextMenu BuildMonthMenu(int year)
+        {
+            DateTime today = DateTime.Today;
+            int lastMonth = year == today.Year ? today.Month : (year > today.Year ? 0 : 12);
 
-            _selectedMonth = value.Month;
-            _selectedYear = value.Year;
-            UpdatePeriodText();
-            LoadCurrentScreen();
+            ContextMenu menu = new ContextMenu();
+            for (int month = 1; month <= lastMonth; month++)
+            {
+                int chosen = month;
+                MenuItem item = new MenuItem
+                {
+                    Header = Localization.T("month." + chosen),
+                    FontWeight = (chosen == _selectedMonth && year == _selectedYear)
+                        ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                item.Click += (s, e) =>
+                {
+                    bool changed = chosen != _selectedMonth || year != _selectedYear;
+                    _selectedMonth = chosen;
+                    _selectedYear = year;
+                    UpdatePeriodText();
+                    if (changed) LoadCurrentScreen();
+                };
+                menu.Items.Add(item);
+            }
+            return menu;
         }
 
         // Перезагрузка открытого раздела после смены периода
@@ -349,7 +309,7 @@ namespace PayrollClient.Views
             // Порядок на всех экранах одинаковый: сначала поиск, затем дата.
             // Если поиска нет (например, «Главная»), строка начинается с даты.
             searchPanel.Visibility = showSearch ? Visibility.Visible : Visibility.Collapsed;
-            cmbPeriod.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
+            btnPeriod.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
 
             // Порядок в строке: сначала поиск, затем дата («Дата:» + поле периода).
             // Подпись стоит прямо перед полем периода, поэтому её ширина входит
@@ -570,8 +530,22 @@ namespace PayrollClient.Views
             chartsGrid.Children.Add(card2);
             chartsGrid.Children.Add(card3);
             chartsGrid.Children.Add(card4);
-            Grid.SetRow(chartsGrid, 3);
-            content.Children.Add(chartsGrid);
+
+            // Подсказка над графиками: почему часть из них пуста
+            _chartHint = new TextBlock
+            {
+                Style = (Style)Application.Current.Resources["HintText"],
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 0, 4, 6),
+                Visibility = Visibility.Collapsed
+            };
+
+            StackPanel chartsBlock = new StackPanel();
+            chartsBlock.Children.Add(_chartHint);
+            chartsBlock.Children.Add(chartsGrid);
+
+            Grid.SetRow(chartsBlock, 3);
+            content.Children.Add(chartsBlock);
 
             scroll.Content = content;
             pageHost.Children.Add(scroll);
@@ -946,6 +920,19 @@ namespace PayrollClient.Views
             return card;
         }
 
+        // Подсказка над графиками: почему часть из них пуста
+        private TextBlock _chartHint;
+
+        private void ShowChartHint(string text)
+        {
+            if (_chartHint == null) return;
+
+            _chartHint.Text = text ?? string.Empty;
+            _chartHint.Visibility = string.IsNullOrWhiteSpace(text)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+
         private void LoadCharts(DepartmentBarChart deptChart, DoughnutChart structureChart,
                                 TrendChart trendChart, HoursChart hoursChart, TextBlock footerText)
         {
@@ -1079,6 +1066,16 @@ namespace PayrollClient.Views
                 _hoursData = hours;
                 if (hours.Count == 0) hoursChart.ShowEmpty(Localization.T("chart.emptyEmployees"));
                 else ApplyHoursFilter();
+
+                // Первые три графика живут на сохранённых расчётах, четвёртый —
+                // на табеле. Если расчётов за месяц нет, а часы есть, это стоит
+                // объяснить, иначе выглядит как ошибка.
+                bool hasSavedPayroll = departments.Count > 0 || slices.Count > 0 ||
+                                       netByMonth.Any(v => v > 0) || grossByMonth.Any(v => v > 0);
+                if (!hasSavedPayroll && hours.Count > 0)
+                    ShowChartHint(Localization.T("chart.emptyHoursData"));
+                else
+                    ShowChartHint(null);
 
                 // Итоговая строка
                 if (data.PaidEmployeesCount > 0)
