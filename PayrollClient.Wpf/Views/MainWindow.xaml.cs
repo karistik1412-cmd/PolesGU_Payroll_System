@@ -167,8 +167,11 @@ namespace PayrollClient.Views
 
                 if (value.Month == month && value.Year == year)
                 {
+                    // У ComboBox нет ScrollIntoView (это метод DataGrid/ListBox):
+                    // достаточно установить выбранный элемент — список сам
+                    // прокрутится к нему при раскрытии.
                     cmbPeriod.SelectedItem = item;
-                    cmbPeriod.ScrollIntoView(item);
+                    cmbPeriod.SelectedIndex = cmbPeriod.Items.IndexOf(item);
                     return;
                 }
             }
