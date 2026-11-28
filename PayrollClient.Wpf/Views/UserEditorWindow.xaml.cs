@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using PayrollClient.Services;
@@ -27,11 +27,12 @@ namespace PayrollClient.Views
             btnCancel.Content = Localization.T("common.cancel");
             btnSave.Content = Localization.T("common.save");
 
-            // Роли: значения RoleID совпадают с тем, что ждёт сервер
+            // Роли: значения RoleID совпадают с тем, что ждёт сервер.
+            // «Сотрудник» в списке нет: учётные записи создаются для работы
+            // с расчётами (бухгалтер считает, экономист подводит итоги).
             cmbRole.Items.Add(new ComboBoxItem { Content = Localization.RoleText("Администратор"), Tag = 1 });
             cmbRole.Items.Add(new ComboBoxItem { Content = Localization.RoleText("Бухгалтер"), Tag = 2 });
             cmbRole.Items.Add(new ComboBoxItem { Content = Localization.RoleText("Экономист"), Tag = 3 });
-            cmbRole.Items.Add(new ComboBoxItem { Content = Localization.RoleText("Сотрудник"), Tag = 4 });
             cmbRole.SelectedIndex = 2; // по умолчанию — экономист
 
             Loaded += (s, e) => txtLogin.Focus();

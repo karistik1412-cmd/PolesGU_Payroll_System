@@ -32,6 +32,38 @@ namespace PayrollClient.Views
             // DocumentViewer принимает документ постраничной разметки напрямую,
             // без промежуточного XPS-файла.
             if (_document != null) preview.Document = _document;
+
+            Dispatcher.BeginInvoke(new Action(FitWholePage),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        // Показывает лист целиком: DocumentViewer по умолчанию увеличивает
+        // документ до ширины окна, и на экран попадает только часть страницы.
+        private void FitWholePage()
+        {
+            try
+            {
+                if (preview.Document == null) return;
+
+                double availableWidth = preview.ActualWidth;
+                double availableHeight = preview.ActualHeight;
+                if (availableWidth <= 0 || availableHeight <= 0) return;
+
+                Size page = _document.DocumentPaginator.PageSize;
+                if (page.Width <= 0 || page.Height <= 0) return;
+
+                // Небольшой отступ, чтобы лист не упирался в края окна
+                double scale = Math.Min(availableWidth / page.Width, availableHeight / page.Height);
+                scale = Math.Min(scale * 0.94, 1.0);
+                if (scale <= 0) return;
+
+                preview.Zoom = scale * 100.0;
+            }
+            catch (Exception)
+            {
+                // Масштаб — вспомогательная функция: если не удалось, остаётся
+                // обычный режим просмотра с полосами прокрутки.
+            }
         }
 
         private void OnPrintClick(object sender, RoutedEventArgs e)
