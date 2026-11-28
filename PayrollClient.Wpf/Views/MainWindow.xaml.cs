@@ -603,28 +603,32 @@ namespace PayrollClient.Views
             content.RowDefinitions.Add(new RowDefinition());                             // графики
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });  // итог
 
-            TextBlock title = new TextBlock
+            // Один заголовок листа: раньше над ним стоял второй («Графики фонда
+            // оплаты труда»), который перекрывал дату и дублировал название
+            // первого графика.
+            StackPanel header = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
+
+            header.Children.Add(new TextBlock
             {
-                Text = Localization.T("chart.printTitle"),
-                FontSize = 17,
+                Text = string.Format("Графики за {0} {1} г.", MonthName(_selectedMonth).ToLower(), _selectedYear),
+                FontSize = 16,
                 FontWeight = FontWeights.Bold,
                 Foreground = Brushes.Black
-            };
-            Grid.SetRow(title, 0);
-            Grid.SetColumnSpan(title, 2);
-            content.Children.Add(title);
+            });
 
-            TextBlock period = new TextBlock
+            header.Children.Add(new TextBlock
             {
-                Text = string.Format("{0} {1} г.", MonthName(_selectedMonth), _selectedYear),
-                FontSize = 11,
-                Foreground = Brushes.DimGray,
-                Margin = new Thickness(0, 2, 0, 8)
-            };
-            Grid.SetRow(period, 0);
-            Grid.SetColumnSpan(period, 2);
-            period.VerticalAlignment = VerticalAlignment.Bottom;
-            content.Children.Add(period);
+                Text = string.Format("Сформировано {0}   •   {1}",
+                    DateTime.Now.ToString("dd.MM.yyyy HH:mm"), Localization.T("chart.printHint")),
+                FontSize = 8.5,
+                Foreground = Brushes.Gray,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+
+            Grid.SetRow(header, 0);
+            Grid.SetColumnSpan(header, 2);
+            content.Children.Add(header);
 
             Grid charts = new Grid { Margin = new Thickness(0, 14, 0, 0) };
             charts.ColumnDefinitions.Add(new ColumnDefinition());
@@ -2607,11 +2611,14 @@ namespace PayrollClient.Views
 
             foreach (DataRowView view in _usersView)
             {
+                // Считаем по каноническому названию роли: в таблице значение
+                // может быть уже переведено («Economist», «Эканаміст»),
+                // иначе счётчики показывали нули.
                 object roleRaw = GetCell(view.Row, "Роль");
-                string role = roleRaw == null ? string.Empty : roleRaw.ToString().Trim();
+                string role = Localization.RoleFromText(roleRaw == null ? string.Empty : roleRaw.ToString());
                 if (role == "Администратор") admins++;
                 else if (role == "Бухгалтер") accountants++;
-                else if (role == "Экономист") economists++;
+                else if (role == "Экономист" || role == "Сотрудник") economists++;
             }
 
             lblFooter.Text = string.Format(

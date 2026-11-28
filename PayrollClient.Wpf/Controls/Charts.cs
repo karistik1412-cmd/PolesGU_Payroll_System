@@ -257,9 +257,10 @@ namespace PayrollClient.Controls
             double height = ActualHeight;
             if (width < 20 || height < 20) return;
 
-            double legendWidth = Math.Min(width * 0.46, 230);
-            double size = Math.Min(height, width - legendWidth) - 8;
-            if (size < 40) size = Math.Min(height, width) - 8;
+            // Кольцо и легенда делят ширину карточки пополам: раньше круг
+            // занимал почти всю ширину, а подписи справа обрезались.
+            double legendWidth = Math.Max(120, width * 0.5 - 10);
+            double size = Math.Min(height - 8, width - legendWidth - 16);
             if (size < 20) return;
 
             double cx = size / 2 + 4;
@@ -478,8 +479,8 @@ namespace PayrollClient.Controls
 
                 TextBlock valueLabel = new TextBlock
                 {
-                    Text = v.ToString("N2"),
-                    FontSize = 9.5,
+                    Text = v.ToString("N0"),
+                    FontSize = 9,
                     Foreground = dim,
                     Width = 46,
                     TextAlignment = TextAlignment.Right
@@ -489,11 +490,12 @@ namespace PayrollClient.Controls
                 _canvas.Children.Add(valueLabel);
             }
 
-            // Подписи месяцев
+            // Подписи месяцев — одна буква: при узкой карточке трёхбуквенные
+            // подписи наезжали друг на друга и превращались в кашу.
             string[] months =
             {
-                "Янв", "Фев", "Мар", "Апр", "Май", "Июн",
-                "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"
+                "Я", "Ф", "М", "А", "М", "И",
+                "И", "А", "С", "О", "Н", "Д"
             };
             double slot = plotW / 12.0;
             for (int i = 0; i < 12; i++)
@@ -703,8 +705,11 @@ namespace PayrollClient.Controls
             // Слот не уже 46 px: иначе подписи ФИО наезжают друг на друга.
             // Если сотрудников много, график становится шире карточки и
             // прокручивается по горизонтали.
-            double minSlot = 46;
-            double slot = Math.Max(minSlot, plotW / _items.Count);
+            // Слот шире, если сотрудников мало, и уже — если много.
+            // При 27 сотрудниках слот 46 px давал слишком много подписей
+            // в ряд, поэтому минимум уменьшен, а размер шрифта ниже.
+            double minSlot = 30;
+            double slot = Math.Max(minSlot, Math.Min(90, plotW / Math.Max(1, _items.Count)));
             double contentWidth = slot * _items.Count;
 
             _canvas.Width = left + contentWidth + right;
@@ -753,15 +758,16 @@ namespace PayrollClient.Controls
                 TextBlock label = new TextBlock
                 {
                     Text = ShortName(item.Label),
-                    FontSize = 9,
+                    FontSize = 8.5,
                     Foreground = dim,
-                    Width = Math.Max(34, slot),
-                    TextAlignment = TextAlignment.Center,
+                    Width = Math.Max(60, slot * 2.2),
+                    TextAlignment = TextAlignment.Left,
                     TextWrapping = TextWrapping.NoWrap
                 };
                 Canvas.SetLeft(label, left + slot * i);
                 Canvas.SetTop(label, top + plotH + 6);
-                label.LayoutTransform = new RotateTransform(-35);
+                // Наклон сильнее при плотной посадке: подписи не сливаются
+                label.LayoutTransform = new RotateTransform(_items.Count > 14 ? -60 : -40);
                 _canvas.Children.Add(label);
             }
         }
