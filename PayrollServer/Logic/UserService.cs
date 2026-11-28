@@ -9,6 +9,11 @@ namespace PayrollServer.Logic
     {
         public DataTable GetUsers()
         {
+            // Старые учётные записи с ролью «Сотрудник» переводим на «Экономист»:
+            // учётные записи нужны для работы с расчётами (бухгалтер считает,
+            // экономист подводит итоги), роли «Сотрудник» в системе больше нет.
+            MigrateEmployeeRole();
+
             DataTable dt = new DataTable();
             using (var conn = DbConnection.GetInstance().GetConnection())
             {
@@ -23,6 +28,40 @@ namespace PayrollServer.Logic
                 }
             }
             return dt;
+        }
+
+        // Однократное приведение старых ролей к актуальному списку
+        private void MigrateEmployeeRole()
+        {
+            try
+            {
+                using (var conn = DbConnection.GetInstance().GetConnection())
+                {
+                    conn.Open();
+
+                    int economistId;
+                    using (var find = new SqlCommand("SELECT RoleID FROM Roles WHERE RoleName = N'Экономист'", conn))
+                    {
+                        object value = find.ExecuteScalar();
+                        if (value == null || value == DBNull.Value) return;
+                        economistId = Convert.ToInt32(value);
+                    }
+
+                    string sql = @"UPDATE u SET u.RoleID = @newRole
+                                   FROM Users u
+                                   JOIN Roles r ON u.RoleID = r.RoleID
+                                   WHERE r.RoleName = N'Сотрудник'";
+                    using (var cmd = new SqlCommand(sql, conn))
+                    {
+                        cmd.Parameters.AddWithValue("@newRole", economistId);
+                        cmd.ExecuteNonQuery();
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Миграция не должна мешать открытию списка пользователей
+            }
         }
 
         public bool AddUser(string login, string password, int roleId)

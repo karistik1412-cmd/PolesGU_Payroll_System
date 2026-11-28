@@ -133,12 +133,15 @@
                             <TextBlock x:Name="lblMonthCaption" Style="{StaticResource FieldLabel}"
                                        Margin="0,0,8,0" VerticalAlignment="Center" />
 
-                            <!-- Период — одно поле: в раскрытом списке сначала идёт год
-                                 (заголовок), под ним месяцы этого года. Будущих
-                                 месяцев и годов в списке нет, поэтому выбрать
-                                 ещё не наступивший период нельзя. -->
+                            <!-- Период выбирается в два шага в одном раскрывающемся
+                                 списке: сначала показываются годы, после выбора
+                                 года — месяцы. Выбрали месяц — список закрывается,
+                                 в поле остаётся выбранная дата.
+                                 Будущих годов и месяцев в списках нет. -->
                             <ComboBox x:Name="cmbPeriod" Style="{StaticResource AppComboBox}"
-                                      Width="250" SelectionChanged="OnPeriodChanged" />
+                                      Width="168" IsEditable="False" IsReadOnly="True"
+                                      SelectionChanged="OnPeriodChanged"
+                                      DropDownOpened="OnPeriodDropDownOpened" />
                         </StackPanel>
 
                         <!-- Строка 2: кнопки действий.
