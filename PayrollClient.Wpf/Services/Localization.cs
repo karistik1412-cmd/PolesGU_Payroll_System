@@ -702,7 +702,7 @@ namespace PayrollClient.Services
             "chart.pickApply", "Apply",
             "chart.pickEmpty", "Select at least one employee.",
             "chart.printPreview", "Print preview",
-            "chart.printHint", "This is how the charts will look on paper. To save as PDF choose the "Microsoft Print to PDF" printer.",
+            "chart.printHint", "This is how the charts will look on paper. To save as PDF choose the \"Microsoft Print to PDF\" printer.",
             "chart.printNow", "Print",
             "chart.printTitle", "Payroll fund charts",
             "chart.title1", "1. Payroll fund by department, RUB",
