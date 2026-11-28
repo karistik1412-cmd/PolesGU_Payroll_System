@@ -56,6 +56,9 @@ namespace PayrollClient.Views
         // запускать построение экранов (иначе экран строится дважды).
         private bool _ready;
 
+        // Подавление реакции на программную установку периода
+        private bool _suppressPeriodChange;
+
         public MainWindow(string authData)
         {
             InitializeComponent();
@@ -113,33 +116,76 @@ namespace PayrollClient.Views
             navPayroll.Visibility = canPayroll ? Visibility.Visible : Visibility.Collapsed;
             navUsers.Visibility = _userRole == "Администратор" ? Visibility.Visible : Visibility.Collapsed;
 
-            lblYearCaption.Text = Localization.T("common.year") + ":";
-            lblSearch.Text = Localization.T("common.search");
-            lblSearch.Visibility = Visibility.Collapsed; // подпись выводится в общей колонке
+            txtSearch.Tag = Localization.T("common.search"); // подсказка внутри поля
         }
 
+        // Один список периодов: «Ноябрь 2026», «Декабрь 2026» и т.д.
+        // Вместо двух отдельных выпадающих списков (месяц и год).
         private void BuildPeriodSelectors()
         {
-            cmbMonth.Items.Clear();
-            for (int m = 1; m <= 12; m++)
-                cmbMonth.Items.Add(new ComboBoxItem { Content = Localization.T("month." + m), Tag = m });
-            cmbMonth.SelectedIndex = _selectedMonth - 1;
+            cmbPeriod.Items.Clear();
 
-            cmbYear.Items.Clear();
-            for (int y = 2020; y <= 2035; y++)
-                cmbYear.Items.Add(new ComboBoxItem { Content = y.ToString(), Tag = y });
-            cmbYear.SelectedItem = cmbYear.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == _selectedYear);
-            if (cmbYear.SelectedItem == null) cmbYear.SelectedIndex = 6;
+            for (int year = 2020; year <= 2035; year++)
+            {
+                for (int month = 1; month <= 12; month++)
+                {
+                    ComboBoxItem item = new ComboBoxItem
+                    {
+                        Content = string.Format("{0} {1}", Localization.T("month." + month), year),
+                        Tag = new PeriodValue(month, year)
+                    };
+                    cmbPeriod.Items.Add(item);
+                }
+            }
+
+            // Выбираем текущий период, не запуская обработчик
+            _suppressPeriodChange = true;
+            SelectPeriod(_selectedMonth, _selectedYear);
+            _suppressPeriodChange = false;
+        }
+
+        // Период в списке: месяц + год
+        private class PeriodValue
+        {
+            public readonly int Month;
+            public readonly int Year;
+
+            public PeriodValue(int month, int year)
+            {
+                Month = month;
+                Year = year;
+            }
+        }
+
+        private void SelectPeriod(int month, int year)
+        {
+            foreach (object raw in cmbPeriod.Items)
+            {
+                ComboBoxItem item = raw as ComboBoxItem;
+                PeriodValue value = item == null ? null : item.Tag as PeriodValue;
+                if (value == null) continue;
+
+                if (value.Month == month && value.Year == year)
+                {
+                    cmbPeriod.SelectedItem = item;
+                    cmbPeriod.ScrollIntoView(item);
+                    return;
+                }
+            }
         }
 
         private void OnPeriodChanged(object sender, SelectionChangedEventArgs e)
         {
-            ComboBoxItem monthItem = cmbMonth.SelectedItem as ComboBoxItem;
-            ComboBoxItem yearItem = cmbYear.SelectedItem as ComboBoxItem;
-            if (monthItem == null || yearItem == null) return;
+            if (_suppressPeriodChange) return;
 
-            _selectedMonth = (int)monthItem.Tag;
-            _selectedYear = (int)yearItem.Tag;
+            ComboBoxItem item = cmbPeriod.SelectedItem as ComboBoxItem;
+            PeriodValue value = item == null ? null : item.Tag as PeriodValue;
+            if (value == null) return;
+
+            if (value.Month == _selectedMonth && value.Year == _selectedYear) return;
+
+            _selectedMonth = value.Month;
+            _selectedYear = value.Year;
 
             if (navHome.IsChecked == true) ShowHomeScreen();
             else if (navEmployees.IsChecked == true) LoadEmployees();
@@ -195,20 +241,13 @@ namespace PayrollClient.Views
             periodPanel.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
             searchPanel.Visibility = showSearch ? Visibility.Visible : Visibility.Collapsed;
 
-            // Слева — подпись того, что стоит первым: период («Месяц:»), а если
-            // периода нет — поиск («Поиск:»). У самого поиска подпись своя,
-            // поэтому она скрыта, когда подпись уже стоит слева.
+            // Слева подпись нужна только для периода («Месяц:»).
+            // У поиска подсказка выводится внутри самого поля, поэтому
+            // внешняя подпись не показывается вовсе.
             if (showPeriod)
             {
                 lblMonthCaption.Text = Localization.T("common.month") + ":";
                 lblMonthCaption.Visibility = Visibility.Visible;
-                lblSearch.Visibility = Visibility.Collapsed;   // подпись поиска не нужна
-            }
-            else if (showSearch)
-            {
-                lblMonthCaption.Text = Localization.T("common.search");
-                lblMonthCaption.Visibility = Visibility.Visible;
-                lblSearch.Visibility = Visibility.Collapsed;   // чтобы не было «Поиск: Поиск:»
             }
             else
             {
@@ -870,6 +909,7 @@ namespace PayrollClient.Views
                 }
 
                 _employees = JsonConvert.DeserializeObject<DataTable>(response.Data);
+                NormalizeColumnNames(_employees);
                 if (_employees != null && _employees.Columns.Contains("Кафедра"))
                 {
                     foreach (DataRow row in _employees.Rows)
@@ -956,14 +996,113 @@ namespace PayrollClient.Views
             AddColumn(grid, "Дата приёма", 0.9, dateFormat: "dd.MM.yyyy");
         }
 
+        // Имена колонок с сервера содержат запятые и скобки («Отработано, дн.»).
+        // В пути привязки WPF запятая — служебный символ, а экранирование
+        // срабатывает не во всех случаях. Поэтому имена колонок приводятся
+        // к безопасному виду один раз, сразу после получения таблицы.
+        internal static string SafeColumnName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return name;
+            return name
+                .Replace(",", string.Empty)
+                .Replace("[", "(")
+                .Replace("]", ")")
+                .Trim();
+        }
+
+        // Переименовывает колонки таблицы в безопасный вид.
+        // Вызывается до привязки к DataGrid.
+        // После десериализации из JSON все колонки имеют тип «строка».
+        // Числовые столбцы переводим в decimal / int: тогда DataGrid показывает
+        // числа, сортировка идёт по значению, а не по тексту.
+        private static void NormalizeDataTypes(DataTable table, string[] decimals, string[] integers)
+        {
+            if (table == null || table.Rows.Count == 0) return;
+
+            ConvertToType(table, decimals, typeof(decimal));
+            ConvertToType(table, integers, typeof(int));
+        }
+
+        private static void ConvertToType(DataTable table, string[] names, Type type)
+        {
+            if (names == null) return;
+
+            foreach (string name in names)
+            {
+                DataColumn column = FindColumn(table, name);
+                if (column == null || column.DataType == type) continue;
+
+                // Тип колонки меняется до заполнения: DataTable уже содержит строки,
+                // поэтому переносим значения вручную.
+                try
+                {
+                    List<object> values = new List<object>();
+                    foreach (DataRow row in table.Rows)
+                    {
+                        object raw = row[column];
+                        if (raw == null || raw == DBNull.Value)
+                        {
+                            values.Add(DBNull.Value);
+                            continue;
+                        }
+
+                        decimal number = ParseNumber(raw);
+                        values.Add(type == typeof(int) ? (object)(int)number : number);
+                    }
+
+                    DataTable reshaped = table.Clone();
+                    reshaped.Columns[column.ColumnName].DataType = type;
+
+                    for (int r = 0; r < table.Rows.Count; r++)
+                    {
+                        DataRow source = table.Rows[r];
+                        DataRow target = reshaped.NewRow();
+
+                        for (int c = 0; c < table.Columns.Count; c++)
+                        {
+                            string colName = table.Columns[c].ColumnName;
+                            target[colName] = colName == column.ColumnName ? values[r] : source[c];
+                        }
+                        reshaped.Rows.Add(target);
+                    }
+
+                    table.Rows.Clear();
+                    table.Merge(reshaped, false, MissingSchemaAction.Ignore);
+                    table.AcceptChanges();
+                }
+                catch (Exception)
+                {
+                    // Не удалось привести тип — оставляем строкой, значение покажется как текст
+                }
+            }
+        }
+
+        private static void NormalizeColumnNames(DataTable table)
+        {
+            if (table == null) return;
+            foreach (DataColumn column in table.Columns)
+            {
+                string safe = SafeColumnName(column.ColumnName);
+                if (safe != column.ColumnName) column.ColumnName = safe;
+            }
+        }
+
+        // Поиск колонки по исходному имени — с учётом переименования
+        private static DataColumn FindColumn(DataTable table, string name)
+        {
+            if (table == null || string.IsNullOrEmpty(name)) return null;
+            if (table.Columns.Contains(name)) return table.Columns[name];
+
+            string safe = SafeColumnName(name);
+            if (table.Columns.Contains(safe)) return table.Columns[safe];
+            return null;
+        }
+
         private static void AddColumn(DataGrid grid, string field, double width,
                                       bool useTerm = false, string converter = null, string dateFormat = null,
                                       bool numeric = false)
         {
-            // Имя колонки может содержать запятую и точку («Отработано, дн.»).
-            // В пути привязки WPF запятая — разделитель аргументов, поэтому
-            // без экранирования такая колонка оставалась пустой.
-            string path = "[" + field.Replace(",", "\\,") + "]";
+            string path = "[" + SafeColumnName(field) + "]";
 
             System.Windows.Data.Binding binding = new System.Windows.Data.Binding(path);
             Style cellStyle = NumericStyle();
@@ -1259,6 +1398,10 @@ namespace PayrollClient.Views
                 }
 
                 _timesheet = JsonConvert.DeserializeObject<DataTable>(response.Data);
+                NormalizeColumnNames(_timesheet);
+                NormalizeDataTypes(_timesheet,
+                    new[] { "Отработано, дн.", "Норма, дн.", "Отработано, ч.", "Норма, ч.",
+                            "Больничный (Б), дн.", "Отпуск (О), дн.", "Rate" }, null);
                 _timesheetView = _timesheet == null ? null : _timesheet.DefaultView;
                 grid.ItemsSource = _timesheetView;
                 ApplyTimesheetFilter();
@@ -1345,8 +1488,10 @@ namespace PayrollClient.Views
 
         private static object GetCell(DataRow row, string column)
         {
-            if (row == null || !row.Table.Columns.Contains(column)) return null;
-            object value = row[column];
+            if (row == null) return null;
+            DataColumn col = FindColumn(row.Table, column);
+            if (col == null) return null;
+            object value = row[col];
             return value == DBNull.Value ? null : value;
         }
 
@@ -1389,7 +1534,7 @@ namespace PayrollClient.Views
 
                 NetworkMessage response = new ServerConnection().SendRequest(new NetworkMessage
                 {
-                    Command = "IMPORT_TIMESHETS",
+                    Command = "IMPORT_TIMESHEETS",
                     Data = JsonConvert.SerializeObject(request)
                 });
 
@@ -1464,7 +1609,7 @@ namespace PayrollClient.Views
 
                 NetworkMessage response = new ServerConnection().SendRequest(new NetworkMessage
                 {
-                    Command = "IMPORT_TIMESHETS",
+                    Command = "IMPORT_TIMESHEETS",
                     Data = JsonConvert.SerializeObject(request)
                 });
 
@@ -1689,6 +1834,13 @@ namespace PayrollClient.Views
                 }
 
                 _payrollResult = JsonConvert.DeserializeObject<DataTable>(response.Data);
+                NormalizeColumnNames(_payrollResult);
+                NormalizeDataTypes(_payrollResult,
+                    new[] { "Оклад (50%), руб.", "Надбавка (50%), руб.", "Аванс (1-я пол.), руб.",
+                            "Оклад, руб.", "Надбавка, руб.", "Б/О, руб.", "Вычет, руб.",
+                            "НДФЛ, руб.", "ФСЗН, руб.", "Профс., руб.",
+                            "1-я пол., руб.", "2-я пол., руб.", "К выплате, руб." },
+                    new[] { "Дни (1-я пол.), дн.", "Дни, дн." });
                 _payrollView = _payrollResult == null ? null : _payrollResult.DefaultView;
 
                 BuildPayrollColumns(_payrollGrid);
@@ -1902,6 +2054,7 @@ namespace PayrollClient.Views
                 }
 
                 _users = JsonConvert.DeserializeObject<DataTable>(response.Data);
+                NormalizeColumnNames(_users);
                 _usersView = _users == null ? null : _users.DefaultView;
                 grid.ItemsSource = _usersView;
                 ApplyUsersFilter();
