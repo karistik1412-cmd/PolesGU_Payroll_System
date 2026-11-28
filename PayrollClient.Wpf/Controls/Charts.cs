@@ -143,7 +143,7 @@ namespace PayrollClient.Controls
                 // Подпись суммы у полосы «К выплате»
                 TextBlock netValue = new TextBlock
                 {
-                    Text = item.Primary.ToString("N0"),
+                    Text = item.Primary.ToString("N2"),
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = textBrush
@@ -154,7 +154,7 @@ namespace PayrollClient.Controls
 
                 TextBlock grossValue = new TextBlock
                 {
-                    Text = item.Secondary.ToString("N0"),
+                    Text = item.Secondary.ToString("N2"),
                     FontSize = 10,
                     Foreground = dimBrush
                 };
@@ -447,7 +447,7 @@ namespace PayrollClient.Controls
 
                 TextBlock valueLabel = new TextBlock
                 {
-                    Text = v.ToString("N0"),
+                    Text = v.ToString("N2"),
                     FontSize = 9.5,
                     Foreground = dim,
                     Width = 46,
@@ -530,7 +530,7 @@ namespace PayrollClient.Controls
 
                 TextBlock value = new TextBlock
                 {
-                    Text = _net[_currentMonth - 1].ToString("N0"),
+                    Text = _net[_currentMonth - 1].ToString("N2"),
                     FontSize = 10,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = primary

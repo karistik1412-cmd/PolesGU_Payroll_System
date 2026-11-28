@@ -122,22 +122,19 @@
 
                         <!-- Строка 1: поля периода или поиска (на экране видно что-то одно) -->
                         <Grid Grid.Row="0" Grid.Column="1">
+                            <!-- Один селектор периода вместо отдельных «Месяц» и «Год» -->
                             <StackPanel x:Name="periodPanel" Orientation="Horizontal" VerticalAlignment="Center">
-                                <ComboBox x:Name="cmbMonth" Style="{StaticResource AppComboBox}"
-                                          Width="150" SelectionChanged="OnPeriodChanged" />
-                                <TextBlock x:Name="lblYearCaption" Style="{StaticResource FieldLabel}"
-                                           Margin="16,0,8,0" VerticalAlignment="Center" />
-                                <ComboBox x:Name="cmbYear" Style="{StaticResource AppComboBox}"
-                                          Width="100" SelectionChanged="OnPeriodChanged" />
+                                <ComboBox x:Name="cmbPeriod" Style="{StaticResource AppComboBox}"
+                                          Width="230" SelectionChanged="OnPeriodChanged" />
                             </StackPanel>
 
-                            <!-- Поиск прижат вправо: на экранах, где нужны и период,
-                                 и поиск (Табель), они не накладываются друг на друга -->
+                            <!-- Поиск: подсказка «Поиск» выводится внутри поля (Tag)
+                                 и исчезает при вводе первого символа. Внешняя подпись
+                                 не нужна — раньше она оставалась без поля рядом. -->
                             <StackPanel x:Name="searchPanel" Orientation="Horizontal" VerticalAlignment="Center"
                                         HorizontalAlignment="Right" Visibility="Collapsed">
-                                <TextBlock x:Name="lblSearch" Style="{StaticResource FieldLabel}"
-                                           Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <TextBox x:Name="txtSearch" Style="{StaticResource AppTextBox}" Width="260"
+                                <TextBox x:Name="txtSearch" Style="{StaticResource SearchTextBox}"
+                                         Width="260" Tag="Поиск"
                                          TextChanged="OnSearchChanged" />
                             </StackPanel>
                         </Grid>
