@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using Newtonsoft.Json;
 using PayrollClient.Controls;
@@ -36,6 +37,19 @@ namespace PayrollClient.Views
         // --- Состояние экрана «Главная» ---
         private string _homeFooter = string.Empty;
 
+        // Данные графиков — нужны для печати (на лист строятся копии)
+        private List<BarItem> _deptChartData;
+        private List<SliceItem> _structureData;
+        private double[] _trendNet;
+        private double[] _trendGross;
+
+        // График отработки часов и данные для него (нужны для выбора сотрудников)
+        private HoursChart _hoursChart;
+        private List<BarItem> _hoursData = new List<BarItem>();
+
+        // Сотрудники, выбранные для графика часов. Пустой список — показывать всех.
+        private List<string> _hoursFilter = new List<string>();
+
         // --- Состояние экрана «Табель» ---
         private DataTable _timesheet;
         private DataView _timesheetView;
@@ -58,6 +72,17 @@ namespace PayrollClient.Views
 
         // Подавление реакции на программную установку периода
         private bool _suppressPeriodChange;
+
+        // Текущая подпись выбранного этапа справа от кружков
+        private TextBlock _stageHint;
+
+        // Подавление реакции на программную установку этапа выплаты
+        private bool _suppressStageChange;
+
+        // Соответствие «безопасное имя -> исходное имя с сервера».
+        // Нужно при сохранении в БД: сервер ищет колонки по исходным названиям.
+        private readonly Dictionary<string, string> _originalColumns = new Dictionary<string, string>(StringComparer.Ordinal);
+        private string _columnScope = string.Empty;
 
         public MainWindow(string authData)
         {
@@ -119,76 +144,142 @@ namespace PayrollClient.Views
             txtSearch.Tag = Localization.T("common.search"); // подсказка внутри поля
         }
 
-        // Один список периодов: «Ноябрь 2026», «Декабрь 2026» и т.д.
-        // Вместо двух отдельных выпадающих списков (месяц и год).
+        // Период выбирается в два шага: сначала год, затем месяц.
+        // Годы и месяцы, которые ещё не наступили, в списки не попадают,
+        // поэтому выбрать будущий период нельзя.
         private void BuildPeriodSelectors()
         {
-            cmbPeriod.Items.Clear();
+            DateTime today = DateTime.Today;
+            const int startYear = 2020;
 
-            for (int year = 2020; year <= 2035; year++)
+            _suppressPeriodChange = true;
+
+            cmbYear.Items.Clear();
+            for (int year = startYear; year <= today.Year; year++)
             {
-                for (int month = 1; month <= 12; month++)
+                cmbYear.Items.Add(new ComboBoxItem
                 {
-                    ComboBoxItem item = new ComboBoxItem
-                    {
-                        Content = string.Format("{0} {1}", Localization.T("month." + month), year),
-                        Tag = new PeriodValue(month, year)
-                    };
-                    cmbPeriod.Items.Add(item);
-                }
+                    Content = year.ToString(),
+                    Tag = year
+                });
             }
 
-            // Выбираем текущий период, не запуская обработчик
-            _suppressPeriodChange = true;
-            SelectPeriod(_selectedMonth, _selectedYear);
+            // Выбранный в настройках год может быть недоступен — берём текущий
+            if (_selectedYear < startYear || _selectedYear > today.Year) _selectedYear = today.Year;
+
+            BuildMonthList(_selectedYear);
+
+            if (!PeriodExists(_selectedMonth, _selectedYear))
+            {
+                _selectedYear = today.Year;
+                _selectedMonth = today.Month;
+                BuildMonthList(_selectedYear);
+            }
+
+            SelectComboValue(cmbYear, _selectedYear);
+            SelectComboValue(cmbMonth, _selectedMonth);
+
             _suppressPeriodChange = false;
         }
 
-        // Период в списке: месяц + год
-        private class PeriodValue
+        // Список месяцев зависит от года: для текущего года — только по текущий месяц
+        private void BuildMonthList(int year)
         {
-            public readonly int Month;
-            public readonly int Year;
+            DateTime today = DateTime.Today;
+            int lastMonth = year == today.Year ? today.Month
+                          : (year > today.Year ? 0 : 12);
 
-            public PeriodValue(int month, int year)
+            bool wasSuppressed = _suppressPeriodChange;
+            _suppressPeriodChange = true;
+            cmbMonth.Items.Clear();
+            for (int month = 1; month <= lastMonth; month++)
             {
-                Month = month;
-                Year = year;
+                cmbMonth.Items.Add(new ComboBoxItem
+                {
+                    Content = Localization.T("month." + month),
+                    Tag = month
+                });
             }
+            _suppressPeriodChange = wasSuppressed;
         }
 
-        private void SelectPeriod(int month, int year)
+        private bool PeriodExists(int month, int year)
         {
-            foreach (object raw in cmbPeriod.Items)
+            DateTime today = DateTime.Today;
+            if (year < 2020 || year > today.Year) return false;
+            if (month < 1 || month > 12) return false;
+            if (year == today.Year && month > today.Month) return false;
+            return true;
+        }
+
+        // Выделяет в списке элемент с нужным значением (Tag)
+        private void SelectComboValue(ComboBox combo, int value)
+        {
+            foreach (object raw in combo.Items)
             {
                 ComboBoxItem item = raw as ComboBoxItem;
-                PeriodValue value = item == null ? null : item.Tag as PeriodValue;
-                if (value == null) continue;
-
-                if (value.Month == month && value.Year == year)
+                if (item == null) continue;
+                if (item.Tag is int && (int)item.Tag == value)
                 {
-                    // У ComboBox нет ScrollIntoView (это метод DataGrid/ListBox):
-                    // достаточно установить выбранный элемент — список сам
-                    // прокрутится к нему при раскрытии.
-                    cmbPeriod.SelectedItem = item;
-                    cmbPeriod.SelectedIndex = cmbPeriod.Items.IndexOf(item);
+                    combo.SelectedItem = item;
+                    combo.SelectedIndex = combo.Items.IndexOf(item);
                     return;
                 }
             }
+            combo.SelectedIndex = combo.Items.Count - 1;
         }
 
-        private void OnPeriodChanged(object sender, SelectionChangedEventArgs e)
+        // Смена года перестраивает список месяцев
+        private void OnYearChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_suppressPeriodChange) return;
 
-            ComboBoxItem item = cmbPeriod.SelectedItem as ComboBoxItem;
-            PeriodValue value = item == null ? null : item.Tag as PeriodValue;
-            if (value == null) return;
+            ComboBoxItem item = cmbYear.SelectedItem as ComboBoxItem;
+            if (item == null || !(item.Tag is int)) return;
 
-            if (value.Month == _selectedMonth && value.Year == _selectedYear) return;
+            int year = (int)item.Tag;
+            if (year == _selectedYear) return;
 
-            _selectedMonth = value.Month;
-            _selectedYear = value.Year;
+            int wantedMonth = _selectedMonth;
+            _selectedYear = year;
+
+            BuildMonthList(year);
+
+            // Если такого месяца в выбранном году нет (например, декабрь
+            // при переходе на текущий год), берём последний доступный
+            if (!PeriodExists(wantedMonth, year))
+            {
+                ComboBoxItem last = cmbMonth.Items.Count > 0
+                    ? cmbMonth.Items[cmbMonth.Items.Count - 1] as ComboBoxItem : null;
+                wantedMonth = (last != null && last.Tag is int) ? (int)last.Tag : 1;
+            }
+
+            _selectedMonth = wantedMonth;
+            _suppressPeriodChange = true;
+            SelectComboValue(cmbMonth, _selectedMonth);
+            _suppressPeriodChange = false;
+
+            LoadCurrentScreen();
+        }
+
+        private void OnMonthChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressPeriodChange) return;
+
+            ComboBoxItem item = cmbMonth.SelectedItem as ComboBoxItem;
+            if (item == null || !(item.Tag is int)) return;
+
+            int month = (int)item.Tag;
+            if (month == _selectedMonth) return;
+
+            _selectedMonth = month;
+            LoadCurrentScreen();
+        }
+
+        // Перезагрузка открытого раздела после смены периода
+        private void LoadCurrentScreen()
+        {
+            RefreshStageHint();
 
             if (navHome.IsChecked == true) ShowHomeScreen();
             else if (navEmployees.IsChecked == true) LoadEmployees();
@@ -201,6 +292,7 @@ namespace PayrollClient.Views
             if (navEmployees.IsChecked == true) ApplyEmployeeFilter();
             else if (navTimesheet.IsChecked == true) ApplyTimesheetFilter();
             else if (navUsers.IsChecked == true) ApplyUsersFilter();
+            else if (navPayroll.IsChecked == true) ApplyPayrollFilter();
         }
 
         // =====================================================================
@@ -244,12 +336,12 @@ namespace PayrollClient.Views
             periodPanel.Visibility = showPeriod ? Visibility.Visible : Visibility.Collapsed;
             searchPanel.Visibility = showSearch ? Visibility.Visible : Visibility.Collapsed;
 
-            // Слева подпись нужна только для периода («Месяц:»).
+            // Слева подпись нужна только для периода («Дата:»).
             // У поиска подсказка выводится внутри самого поля, поэтому
             // внешняя подпись не показывается вовсе.
             if (showPeriod)
             {
-                lblMonthCaption.Text = Localization.T("common.month") + ":";
+                lblMonthCaption.Text = Localization.T("common.date") + ":";
                 lblMonthCaption.Visibility = Visibility.Visible;
             }
             else
@@ -455,10 +547,13 @@ namespace PayrollClient.Views
             TrendChart trendChart = new TrendChart();
             HoursChart hoursChart = new HoursChart();
 
+            _hoursChart = hoursChart;
+
             Border card1 = CreateChartCard(Localization.T("chart.title1"), deptChart);
             Border card2 = CreateChartCard(Localization.T("chart.title2"), structureChart);
             Border card3 = CreateChartCard(Localization.T("chart.title3"), trendChart);
-            Border card4 = CreateChartCard(Localization.T("chart.title4"), hoursChart);
+            Border card4 = CreateChartCard(Localization.T("chart.title4"), hoursChart,
+                                           showEmployeePicker: true);
 
             Grid.SetRow(card1, 0); Grid.SetColumn(card1, 0);
             Grid.SetRow(card2, 0); Grid.SetColumn(card2, 1);
@@ -479,36 +574,160 @@ namespace PayrollClient.Views
             LoadCharts(deptChart, structureChart, trendChart, hoursChart, lblFooter);
         }
 
-        // Печать дашборда: страница собирается из тех же графиков.
-        // Печатаем текущую страницу «Главной» через системный диалог печати.
+        // Печать дашборда: сначала окно предпросмотра, затем печать.
+        // Документ — обычный XPS/Flow-документ, который открывается любым
+        // просмотрщиком, поэтому подходит и для сохранения в PDF через
+        // «Microsoft Print to PDF», установленный в Windows по умолчанию.
         private void OnPrintCharts(object sender, RoutedEventArgs e)
         {
             try
             {
-                PrintDialog dialog = new PrintDialog();
-                if (dialog.ShowDialog() != true) return;
-
-                // Печатаем содержимое страницы, подобрав масштаб под лист
-                FrameworkElement content = pageHost;
-                double pageWidth = dialog.PrintableAreaWidth;
-                double pageHeight = dialog.PrintableAreaHeight;
-
-                double scale = Math.Min(pageWidth / Math.Max(1, content.ActualWidth),
-                                        pageHeight / Math.Max(1, content.ActualHeight));
-                if (scale <= 0 || double.IsInfinity(scale)) scale = 1;
-
-                content.Measure(new Size(pageWidth, pageHeight));
-                content.Arrange(new Rect(0, 0, content.ActualWidth, content.ActualHeight));
-                content.UpdateLayout();
-
-                dialog.PrintVisual(content, string.Format("{0} — {1} {2} г.",
-                    Localization.T("home.kpiFund"), MonthName(_selectedMonth), _selectedYear));
+                FixedDocument document = BuildChartDocument();
+                ChartPrintPreviewWindow preview = new ChartPrintPreviewWindow(document);
+                preview.Owner = this;
+                preview.ShowDialog();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(Localization.T("common.error") + "\n" + ex.Message,
                     Localization.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        // Собирает страницу с графиками: заголовок, период и четыре графика.
+        // Размер страницы — A4 в точках (96 dpi).
+        private FixedDocument BuildChartDocument()
+        {
+            const double pageWidth = 794;   // A4: 210 мм
+            const double pageHeight = 1123; // A4: 297 мм
+            const double margin = 40;
+
+            FixedDocument document = new FixedDocument();
+            document.DocumentPaginator.PageSize = new Size(pageWidth, pageHeight);
+
+            FixedPage page = new FixedPage
+            {
+                Width = pageWidth,
+                Height = pageHeight,
+                Background = Brushes.White
+            };
+
+            StackPanel content = new StackPanel { Margin = new Thickness(margin) };
+
+            content.Children.Add(new TextBlock
+            {
+                Text = Localization.T("chart.printTitle"),
+                FontSize = 18,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.Black,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+
+            content.Children.Add(new TextBlock
+            {
+                Text = string.Format("{0} {1} г.", MonthName(_selectedMonth), _selectedYear),
+                FontSize = 12,
+                Foreground = Brushes.DimGray,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+
+            content.Children.Add(PrintChartBlock(Localization.T("chart.title1"), 1, 330));
+            content.Children.Add(PrintChartBlock(Localization.T("chart.title2"), 2, 330));
+            content.Children.Add(PrintChartBlock(Localization.T("chart.title3"), 3, 330));
+            content.Children.Add(PrintChartBlock(Localization.T("chart.title4"), 4, 330));
+
+            if (!string.IsNullOrWhiteSpace(_homeFooter))
+            {
+                content.Children.Add(new TextBlock
+                {
+                    Text = _homeFooter,
+                    FontSize = 10,
+                    Foreground = Brushes.Black,
+                    Margin = new Thickness(0, 10, 0, 0),
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+
+            content.Measure(new Size(pageWidth - margin * 2, double.PositiveInfinity));
+            content.Arrange(new Rect(0, 0, pageWidth - margin * 2, content.DesiredSize.Height));
+            content.UpdateLayout();
+
+            page.Children.Add(content);
+
+            PageContent pageContent = new PageContent { Child = page };
+            document.Pages.Add(pageContent);
+
+            return document;
+        }
+
+        // Блок графика для печати: подпись и отдельная копия графика.
+        // Копия нужна, чтобы не переносить графики с экрана на лист: они
+        // остаются на своих местах, а на бумаге строятся заново в нужном размере.
+        private FrameworkElement PrintChartBlock(string title, int kind, double height)
+        {
+            StackPanel block = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+
+            block.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.Black,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+
+            FrameworkElement copy = CreatePrintChartCopy(kind);
+            if (copy != null)
+            {
+                Border frame = new Border
+                {
+                    BorderBrush = Brushes.LightGray,
+                    BorderThickness = new Thickness(1),
+                    Height = height,
+                    Child = copy
+                };
+                block.Children.Add(frame);
+            }
+
+            return block;
+        }
+
+        // Новый экземпляр того же графика с теми же данными
+        // kind: 1 — по кафедрам, 2 — структура фонда, 3 — динамика, 4 — часы
+        private FrameworkElement CreatePrintChartCopy(int kind)
+        {
+            if (kind == 4)
+            {
+                HoursChart copy = new HoursChart();
+                IEnumerable<BarItem> items = _hoursFilter.Count == 0
+                    ? _hoursData
+                    : _hoursData.Where(i => _hoursFilter.Any(n => string.Equals(n, i.Label, StringComparison.OrdinalIgnoreCase)));
+                copy.SetData(items);
+                return copy;
+            }
+
+            if (kind == 1)
+            {
+                DepartmentBarChart copy = new DepartmentBarChart();
+                if (_deptChartData != null) copy.SetData(_deptChartData);
+                return copy;
+            }
+
+            if (kind == 2)
+            {
+                DoughnutChart copy = new DoughnutChart();
+                if (_structureData != null) copy.SetData(_structureData);
+                return copy;
+            }
+
+            if (kind == 3)
+            {
+                TrendChart copy = new TrendChart();
+                if (_trendNet != null && _trendGross != null) copy.SetData(_trendNet, _trendGross, _selectedMonth);
+                return copy;
+            }
+
+            return null;
         }
 
         private void AddStatCard(Grid host, int column, string title, string value, string caption)
@@ -545,10 +764,55 @@ namespace PayrollClient.Views
             host.Children.Add(card);
         }
 
-        // Карточка графика: подпись сверху, сам график занимает всё оставшееся
+        // Выбор сотрудников для графика отработки часов
+        private void OnPickChartEmployees(object sender, RoutedEventArgs e)
+        {
+            if (_hoursData == null || _hoursData.Count == 0)
+            {
+                MessageBox.Show(Localization.T("chart.emptyEmployees"), Localization.T("common.attention"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            List<string> allNames = _hoursData.Select(i => i.Label).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+
+            EmployeePickerWindow picker = new EmployeePickerWindow(allNames, _hoursFilter);
+            picker.Owner = this;
+            if (picker.ShowDialog() != true) return;
+
+            List<string> chosen = picker.SelectedNames ?? new List<string>();
+
+            // Ничего не изменилось — не перерисовываем график зря
+            if (chosen.Count == _hoursFilter.Count &&
+                chosen.All(n => _hoursFilter.Any(x => string.Equals(x, n, StringComparison.OrdinalIgnoreCase))))
+                return;
+
+            _hoursFilter = chosen;
+            ApplyHoursFilter();
+        }
+
+        // Перерисовывает график часов с учётом выбранных сотрудников
+        private void ApplyHoursFilter()
+        {
+            if (_hoursChart == null) return;
+
+            if (_hoursFilter.Count == 0)
+            {
+                _hoursChart.SetData(_hoursData);
+                return;
+            }
+
+            HashSet<string> allowed = new HashSet<string>(_hoursFilter, StringComparer.OrdinalIgnoreCase);
+            List<BarItem> filtered = _hoursData.Where(i => allowed.Contains(i.Label)).ToList();
+
+            if (filtered.Count == 0) _hoursChart.ShowEmpty(Localization.T("chart.pickEmpty"));
+            else _hoursChart.SetData(filtered);
+        }
+
+        // Карточка графика: подпись сверху, сам график занимает всё оставшееся        // Карточка графика: подпись сверху, сам график занимает всё оставшееся
         // место. Высоту задаём явно — StackPanel не растягивает дочерние элементы,
         // из-за чего Canvas получал нулевую высоту и ничего не рисовал.
-        private Border CreateChartCard(string title, FrameworkElement chart)
+        private Border CreateChartCard(string title, FrameworkElement chart, bool showEmployeePicker = false)
         {
             Border card = new Border
             {
@@ -560,19 +824,58 @@ namespace PayrollClient.Views
             inner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             inner.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
+            // Шапка: подпись графика, а для графика часов — кнопка выбора сотрудников
+            Grid header = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             TextBlock titleBlock = new TextBlock
             {
                 Text = title,
                 Style = (Style)Application.Current.Resources["CardTitle"],
-                Margin = new Thickness(0, 0, 0, 8)
+                VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetRow(titleBlock, 0);
-            inner.Children.Add(titleBlock);
+            Grid.SetColumn(titleBlock, 0);
+            header.Children.Add(titleBlock);
+
+            if (showEmployeePicker)
+            {
+                Button pick = new Button
+                {
+                    Content = Localization.T("chart.pick"),
+                    Style = (Style)Application.Current.Resources["GhostButton"],
+                    FontSize = 11,
+                    Height = 24,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                pick.Click += OnPickChartEmployees;
+                Grid.SetColumn(pick, 1);
+                header.Children.Add(pick);
+            }
+
+            Grid.SetRow(header, 0);
+            inner.Children.Add(header);
 
             chart.Height = double.NaN;      // растягиваем по ячейке
             chart.Margin = new Thickness(0); // без внешних отступов
             Grid.SetRow(chart, 1);
-            inner.Children.Add(chart);
+
+            if (showEmployeePicker)
+            {
+                // Если сотрудников много, график становится шире карточки:
+                // тогда появляется горизонтальная прокрутка, а ФИО не наезжают.
+                inner.Children.Add(new ScrollViewer
+                {
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Content = chart
+                });
+            }
+            else
+            {
+                inner.Children.Add(chart);
+            }
 
             card.Child = inner;
             return card;
@@ -630,6 +933,7 @@ namespace PayrollClient.Views
                         departments.Add(new BarItem(name, net, gross));
                     }
                 }
+                _deptChartData = departments;
                 deptChart.SetData(departments);
                 if (departments.Count == 0) deptChart.ShowEmpty(Localization.T("chart.emptyMonth"));
 
@@ -668,6 +972,7 @@ namespace PayrollClient.Views
                         Tooltip = string.Format("Профсоюз (1%): {0} р.", data.TotalUnion.ToString("N2"))
                     });
                 }
+                _structureData = slices;
                 structureChart.SetData(slices);
                 if (slices.Count == 0) structureChart.ShowEmpty(Localization.T("chart.emptyMonth"));
 
@@ -684,6 +989,8 @@ namespace PayrollClient.Views
                         netByMonth[m - 1] = ReadDouble(row, "КВыплате");
                     }
                 }
+                _trendNet = netByMonth;
+                _trendGross = grossByMonth;
                 trendChart.SetData(netByMonth, grossByMonth, month);
 
                 // График 4: отработанные часы
@@ -704,8 +1011,9 @@ namespace PayrollClient.Views
                         hours.Add(new BarItem(name, fact, norm));
                     }
                 }
-                hoursChart.SetData(hours);
+                _hoursData = hours;
                 if (hours.Count == 0) hoursChart.ShowEmpty(Localization.T("chart.emptyEmployees"));
+                else ApplyHoursFilter();
 
                 // Итоговая строка
                 if (data.PaidEmployeesCount > 0)
@@ -888,6 +1196,7 @@ namespace PayrollClient.Views
                 Style = (Style)Application.Current.Resources["AppDataGrid"]
             };
             _employeesGrid = grid;
+            EnableWheelScroll(grid);
             BuildEmployeeColumns(grid);
 
             grid.SelectionChanged += (s, e) => UpdateEmployeeFooter();
@@ -912,7 +1221,7 @@ namespace PayrollClient.Views
                 }
 
                 _employees = JsonConvert.DeserializeObject<DataTable>(response.Data);
-                NormalizeColumnNames(_employees);
+                NormalizeColumnNames(_employees, "employees");
                 if (_employees != null && _employees.Columns.Contains("Кафедра"))
                 {
                     foreach (DataRow row in _employees.Rows)
@@ -1080,14 +1389,44 @@ namespace PayrollClient.Views
             }
         }
 
-        private static void NormalizeColumnNames(DataTable table)
+        private void NormalizeColumnNames(DataTable table, string scope)
         {
             if (table == null) return;
+
+            _columnScope = scope;
+            _originalColumns.Clear();
+
             foreach (DataColumn column in table.Columns)
             {
                 string safe = SafeColumnName(column.ColumnName);
-                if (safe != column.ColumnName) column.ColumnName = safe;
+                if (safe == column.ColumnName) continue;
+
+                _originalColumns[safe] = column.ColumnName;
+                column.ColumnName = safe;
             }
+        }
+
+        // Возвращает таблице исходные имена колонок — для отправки на сервер
+        private DataTable WithOriginalColumns(DataTable table)
+        {
+            if (table == null || _originalColumns.Count == 0) return table;
+
+            DataTable copy = new DataTable();
+            foreach (DataColumn column in table.Columns)
+            {
+                string name;
+                if (!_originalColumns.TryGetValue(column.ColumnName, out name)) name = column.ColumnName;
+                copy.Columns.Add(name, column.DataType);
+            }
+
+            foreach (DataRow row in table.Rows)
+            {
+                object[] values = new object[table.Columns.Count];
+                for (int i = 0; i < table.Columns.Count; i++) values[i] = row[i];
+                copy.Rows.Add(values);
+            }
+
+            return copy;
         }
 
         // Поиск колонки по исходному имени — с учётом переименования
@@ -1098,6 +1437,57 @@ namespace PayrollClient.Views
 
             string safe = SafeColumnName(name);
             if (table.Columns.Contains(safe)) return table.Columns[safe];
+            return null;
+        }
+
+        // Колесо мыши над таблицей прокручивает саму таблицу.
+        // На экранах без внешней полосы прокрутки WPF иначе не передаёт
+        // событие таблице, и прокрутка «не работает».
+        // Колесо мыши над таблицей прокручивает строки.
+        // Обработчик ставится один раз на загруженную таблицу: раньше он
+        // подписывался повторно, и прокрутка «дёргалась».
+        private static void EnableWheelScroll(DataGrid grid)
+        {
+            if (grid == null) return;
+
+            grid.Loaded -= OnGridLoadedForWheel;
+            grid.Loaded += OnGridLoadedForWheel;
+        }
+
+        private static void OnGridLoadedForWheel(object sender, RoutedEventArgs e)
+        {
+            DataGrid grid = sender as DataGrid;
+            if (grid == null) return;
+
+            grid.PreviewMouseWheel -= GridPreviewMouseWheel;
+            grid.PreviewMouseWheel += GridPreviewMouseWheel;
+        }
+
+        private static void GridPreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+        {
+            DataGrid grid = sender as DataGrid;
+            if (grid == null) return;
+
+            ScrollViewer viewer = FindScrollViewer(grid);
+            if (viewer == null || viewer.ScrollableHeight <= 0) return;
+
+            viewer.ScrollToVerticalOffset(viewer.VerticalOffset - e.Delta);
+            e.Handled = true;
+        }
+
+        private static ScrollViewer FindScrollViewer(DependencyObject root)
+        {
+            if (root == null) return null;
+
+            ScrollViewer direct = root as ScrollViewer;
+            if (direct != null) return direct;
+
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                ScrollViewer found = FindScrollViewer(VisualTreeHelper.GetChild(root, i));
+                if (found != null) return found;
+            }
             return null;
         }
 
@@ -1378,6 +1768,7 @@ namespace PayrollClient.Views
                 CanUserDeleteRows = false
             };
             _timesheetGrid = grid;
+            EnableWheelScroll(grid);
 
             BuildTimesheetColumns(grid);
             grid.ContextMenu = BuildTimesheetContextMenu();
@@ -1401,7 +1792,7 @@ namespace PayrollClient.Views
                 }
 
                 _timesheet = JsonConvert.DeserializeObject<DataTable>(response.Data);
-                NormalizeColumnNames(_timesheet);
+                NormalizeColumnNames(_timesheet, "timesheet");
                 NormalizeDataTypes(_timesheet,
                     new[] { "Отработано, дн.", "Норма, дн.", "Отработано, ч.", "Норма, ч.",
                             "Больничный (Б), дн.", "Отпуск (О), дн.", "Rate" }, null);
@@ -1674,11 +2065,12 @@ namespace PayrollClient.Views
         private void LoadPayroll()
         {
             SetHeader(Localization.T("payroll.screen"), Localization.T("payroll.subtitle"));
-            ResetToolbar(showSearch: false, showPeriod: true);
+            ResetToolbar(showSearch: true, showPeriod: true);
             actionBar.Children.Clear();
 
-            AddAction(Localization.T("payroll.calc"), "PrimaryButton", OnCalculatePayroll);
-            AddAction(Localization.T("payroll.save"), "AccentButton", OnSavePayroll);
+            // Расчёт выполняется сам при открытии раздела, смене периода и смене
+            // этапа, поэтому отдельной кнопки «Рассчитать» нет.
+            AddAction(Localization.T("payroll.save"), "PrimaryButton", OnSavePayroll);
             AddAction(Localization.T("payroll.export"), "OutlineButton", OnExportPayroll);
             AddAction(Localization.T("payroll.payslip"), "OutlineButton", OnPayslipPayroll);
             AddAction(Localization.T("common.refresh"), "OutlineButton", (s, e) => LoadPayroll());
@@ -1704,21 +2096,26 @@ namespace PayrollClient.Views
                 VerticalAlignment = VerticalAlignment.Center
             });
 
+            // При создании радиокнопки не запускают расчёт: иначе он считался бы
+            // несколько раз подряд. Реакция только на выбор пользователя.
             RadioButton firstHalf = StageRadio(Localization.T("payroll.half1"), 1);
             RadioButton wholeMonth = StageRadio(Localization.T("payroll.halfAll"), 2);
+
+            _suppressStageChange = true;
             if (_payrollHalf == 1) firstHalf.IsChecked = true; else wholeMonth.IsChecked = true;
+            _suppressStageChange = false;
+
             stageRow.Children.Add(firstHalf);
             stageRow.Children.Add(wholeMonth);
 
-            stageRow.Children.Add(new TextBlock
+            _stageHint = new TextBlock
             {
-                Text = string.Format(Localization.T("payroll.periodHint2"),
-                    MonthName(_selectedMonth), _selectedYear,
-                    _payrollHalf == 1 ? Localization.T("payroll.mode1") : Localization.T("payroll.modeAll")),
+                Text = StageHintText(),
                 Style = (Style)Application.Current.Resources["HintText"],
                 Margin = new Thickness(20, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            stageRow.Children.Add(_stageHint);
 
             stageCard.Child = stageRow;
             Grid.SetRow(stageCard, 0);
@@ -1736,22 +2133,31 @@ namespace PayrollClient.Views
                 Style = (Style)Application.Current.Resources["AppDataGrid"]
             };
             _payrollGrid = grid;
+            EnableWheelScroll(grid);
             BuildPayrollColumns(grid);
             grid.ContextMenu = BuildPayrollContextMenu();
             card.Child = grid;
             Grid.SetRow(card, 1);
             pageHost.Children.Add(card);
 
-            if (_payrollResult != null && _payrollView != null)
-            {
-                grid.ItemsSource = _payrollView;
-                UpdatePayrollFooter();
-            }
-            else
-            {
-                lblFooter.Text = string.Format(Localization.T("payroll.periodHint"),
-                    MonthName(_selectedMonth), _selectedYear);
-            }
+            // Расчёт выполняется сразу при входе в раздел и при любой смене
+            // периода или этапа: таблица никогда не остаётся пустой, а данные
+            // всегда соответствуют выбранному периоду. Отдельная кнопка
+            // «Рассчитать» не нужна.
+            OnCalculatePayroll(null, null);
+        }
+
+        private string StageHintText()
+        {
+            return string.Format(Localization.T("payroll.periodHint2"),
+                MonthName(_selectedMonth), _selectedYear,
+                _payrollHalf == 1 ? Localization.T("payroll.mode1") : Localization.T("payroll.modeAll"));
+        }
+
+        // Подпись обновляется сразу при смене этапа, а не только по «Обновить»
+        private void RefreshStageHint()
+        {
+            if (_stageHint != null) _stageHint.Text = StageHintText();
         }
 
         private RadioButton StageRadio(string text, int mode)
@@ -1767,7 +2173,10 @@ namespace PayrollClient.Views
             };
             radio.Checked += (s, e) =>
             {
+                if (_suppressStageChange) return;
+
                 _payrollHalf = mode;
+                RefreshStageHint();
                 OnCalculatePayroll(s, e);
             };
             return radio;
@@ -1811,7 +2220,6 @@ namespace PayrollClient.Views
         private ContextMenu BuildPayrollContextMenu()
         {
             ContextMenu menu = new ContextMenu();
-            menu.Items.Add(CreateMenuItem(Localization.T("payroll.calc"), OnCalculatePayroll));
             menu.Items.Add(CreateMenuItem(Localization.T("payroll.save"), OnSavePayroll));
             menu.Items.Add(new Separator());
             menu.Items.Add(CreateMenuItem(Localization.T("payroll.export"), OnExportPayroll));
@@ -1837,7 +2245,7 @@ namespace PayrollClient.Views
                 }
 
                 _payrollResult = JsonConvert.DeserializeObject<DataTable>(response.Data);
-                NormalizeColumnNames(_payrollResult);
+                NormalizeColumnNames(_payrollResult, "payroll");
                 NormalizeDataTypes(_payrollResult,
                     new[] { "Оклад (50%), руб.", "Надбавка (50%), руб.", "Аванс (1-я пол.), руб.",
                             "Оклад, руб.", "Надбавка, руб.", "Б/О, руб.", "Вычет, руб.",
@@ -1848,12 +2256,24 @@ namespace PayrollClient.Views
 
                 BuildPayrollColumns(_payrollGrid);
                 _payrollGrid.ItemsSource = _payrollView;
-                UpdatePayrollFooter();
+                ApplyPayrollFilter();
             }
             catch (Exception ex)
             {
                 lblFooter.Text = Localization.T("common.errorNetwork") + ex.Message;
             }
+        }
+
+        // Поиск по ФИО в таблице расчёта
+        private void ApplyPayrollFilter()
+        {
+            if (_payrollView == null) return;
+
+            string query = txtSearch.Text.Trim();
+            if (string.IsNullOrEmpty(query)) _payrollView.RowFilter = string.Empty;
+            else _payrollView.RowFilter = string.Format("[ФИО] LIKE '%{0}%'", query.Replace("'", "''"));
+
+            UpdatePayrollFooter();
         }
 
         private void UpdatePayrollFooter()
@@ -1909,11 +2329,22 @@ namespace PayrollClient.Views
                 return;
             }
 
+            // В базу сохраняется только итог месяца: в авансе нет итоговых сумм
+            // («К выплате»), и сервер отклонил бы такой расчёт.
+            if (_payrollHalf != 2)
+            {
+                MessageBox.Show(Localization.T("payroll.saveWholeOnly"), Localization.T("common.attention"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             try
             {
-                // Формат сервера: месяц|год|json
+                // Формат сервера: месяц|год|json.
+                // Имена колонок возвращаем к исходным («К выплате, руб.» и т.д.) —
+                // сервер находит нужные столбцы именно по ним.
                 string payload = string.Format("{0}|{1}|{2}", _selectedMonth, _selectedYear,
-                    JsonConvert.SerializeObject(_payrollResult));
+                    JsonConvert.SerializeObject(WithOriginalColumns(_payrollResult)));
 
                 NetworkMessage response = new ServerConnection().SendRequest(new NetworkMessage
                 {
@@ -2036,6 +2467,7 @@ namespace PayrollClient.Views
                 Style = (Style)Application.Current.Resources["AppDataGrid"]
             };
             _usersGrid = grid;
+            EnableWheelScroll(grid);
             grid.Columns.Clear();
             AddColumn(grid, "Логин", 1.4);
             AddColumn(grid, "Роль", 1.4, useTerm: true);
@@ -2057,7 +2489,7 @@ namespace PayrollClient.Views
                 }
 
                 _users = JsonConvert.DeserializeObject<DataTable>(response.Data);
-                NormalizeColumnNames(_users);
+                NormalizeColumnNames(_users, "users");
                 _usersView = _users == null ? null : _users.DefaultView;
                 grid.ItemsSource = _usersView;
                 ApplyUsersFilter();

@@ -659,8 +659,17 @@ namespace PayrollClient.Controls
                 _canvas.Children.Add(valueLabel);
             }
 
-            double slot = plotW / _items.Count;
-            double barWidth = Math.Max(4, Math.Min(14, slot / 3.4));
+            // Слот не уже 46 px: иначе подписи ФИО наезжают друг на друга.
+            // Если сотрудников много, график становится шире карточки и
+            // прокручивается по горизонтали.
+            double minSlot = 46;
+            double slot = Math.Max(minSlot, plotW / _items.Count);
+            double contentWidth = slot * _items.Count;
+
+            _canvas.Width = left + contentWidth + right;
+            _canvas.Height = height;
+
+            double barWidth = Math.Max(5, Math.Min(16, slot / 3.4));
 
             for (int i = 0; i < _items.Count; i++)
             {
@@ -697,15 +706,17 @@ namespace PayrollClient.Controls
                 factBar.ToolTip = string.Format("{0}\nФакт: {1:0.#} ч.\nНорма: {2:0.#} ч.", item.Label, item.Primary, item.Secondary);
                 _canvas.Children.Add(factBar);
 
-                // Фамилия под столбцом — вертикально, если места мало
+                // Подпись под столбцом — «Фамилия И.О.», наклонная.
+                // Ширина равна слоту, но текст не обрезается многоточием:
+                // при нехватке места срабатывает прокрутка.
                 TextBlock label = new TextBlock
                 {
                     Text = ShortName(item.Label),
-                    FontSize = 8.5,
+                    FontSize = 9,
                     Foreground = dim,
-                    Width = Math.Max(28, slot),
+                    Width = Math.Max(34, slot),
                     TextAlignment = TextAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis
+                    TextWrapping = TextWrapping.NoWrap
                 };
                 Canvas.SetLeft(label, left + slot * i);
                 Canvas.SetTop(label, top + plotH + 6);
