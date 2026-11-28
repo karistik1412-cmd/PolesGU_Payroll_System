@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data.SqlClient;
 using PayrollServer.Database;
 
@@ -57,15 +57,17 @@ namespace PayrollServer.Logic
             }
         }
 
-        // Роли приложения. RoleID 1..4 — те же значения, что использует экран «Пользователи».
+        // Роли приложения. RoleID 1..3 — те же значения, что использует экран
+        // «Пользователи». Роль «Сотрудник» (4) больше не заводится: учётные
+        // записи нужны только для работы с расчётами (бухгалтер считает,
+        // экономист подводит итоги). Существующие записи переводит UserService.
         private static void EnsureRoles(SqlConnection conn)
         {
             string[,] roles =
             {
                 { "1", "Администратор" },
                 { "2", "Бухгалтер" },
-                { "3", "Экономист" },
-                { "4", "Сотрудник" }
+                { "3", "Экономист" }
             };
 
             for (int i = 0; i < roles.GetLength(0); i++)
