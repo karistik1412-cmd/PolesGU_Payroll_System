@@ -114,35 +114,43 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- Строка 1: подпись — только для периода («Дата:»).
-                             У поиска подсказка выводится внутри поля. -->
+                        <!-- Строка 1: подпись нужна только там, где есть поле периода
+                             («Дата:»). На «Сотрудниках» и «Пользователях» строка
+                             начинается сразу с поиска. -->
                         <TextBlock x:Name="lblMonthCaption" Grid.Row="0" Grid.Column="0"
                                    Style="{StaticResource FieldLabel}"
                                    Margin="0,0,8,0" VerticalAlignment="Center" />
 
-                        <!-- Строка 1: поля периода и поиска стоят рядом и прижаты влево -->
-                        <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
+                        <!-- Строка 1: первой всегда идёт поиск, затем дата -->
+                        <StackPanel x:Name="fieldsRow" Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
                                     HorizontalAlignment="Left">
-                            <!-- Период выбирается в два шага: сначала год, затем месяц.
-                                 Месяцы будущего года в списке отсутствуют, поэтому
-                                 выбрать ещё не наступивший период нельзя. -->
-                            <StackPanel x:Name="periodPanel" Orientation="Horizontal" VerticalAlignment="Center">
-                                <ComboBox x:Name="cmbYear" Style="{StaticResource AppComboBox}"
-                                          Width="96" SelectionChanged="OnYearChanged" />
-                                <ComboBox x:Name="cmbMonth" Style="{StaticResource AppComboBox}"
-                                          Width="150" Margin="8,0,0,0"
-                                          SelectionChanged="OnMonthChanged" />
-                            </StackPanel>
-
                             <!-- Поиск: подсказка «Поиск» выводится внутри поля (Tag)
                                  и исчезает при вводе первого символа. Внешняя подпись
                                  не нужна — раньше она оставалась без поля рядом. -->
                             <StackPanel x:Name="searchPanel" Orientation="Horizontal" VerticalAlignment="Center"
-                                        Margin="10,0,0,0" HorizontalAlignment="Left" Visibility="Collapsed">
+                                        Margin="0,0,10,0" HorizontalAlignment="Left" Visibility="Collapsed">
                                 <TextBox x:Name="txtSearch" Style="{StaticResource SearchTextBox}"
                                          Width="260" Tag="Поиск"
                                          TextChanged="OnSearchChanged" />
                             </StackPanel>
+
+                            <!-- Период выбирается в два шага: сначала год, затем месяц.
+                                 Обе части стоят в одной рамке без зазора и выглядят
+                                 как одно поле даты. Месяцы будущего года в списке
+                                 отсутствуют — выбрать ещё не наступивший период нельзя. -->
+                            <Border x:Name="periodPanel" BorderBrush="{StaticResource Border}"
+                                    BorderThickness="1" CornerRadius="4" Background="{StaticResource CardBg}"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <ComboBox x:Name="cmbYear" Style="{StaticResource AppComboBox}"
+                                              Width="92" BorderThickness="0" Background="Transparent"
+                                              SelectionChanged="OnYearChanged" />
+                                    <Border Width="1" Background="{StaticResource Border}" Margin="0,4,0,4" />
+                                    <ComboBox x:Name="cmbMonth" Style="{StaticResource AppComboBox}"
+                                              Width="148" BorderThickness="0" Background="Transparent"
+                                              SelectionChanged="OnMonthChanged" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
 
                         <!-- Строка 2: кнопки действий.

@@ -843,48 +843,201 @@ namespace PayrollClient.Services
         // =====================================================================
         //  Экспорт: таблица расчёта за месяц и листок одного сотрудника
         // =====================================================================
-        public static void ExportPayrollTable(System.Data.DataTable table, string filePath)
+        // names — «красивые» подписи колонок для листа Excel (индекс = индекс колонки).
+        // В интерфейсе имена упрощены (без запятых), поэтому на лист их передают отдельно.
+        public static void ExportPayrollTable(System.Data.DataTable table, string filePath,
+                                              string[] names = null, int month = 1, int year = 2026)
         {
             if (table == null) throw new System.ArgumentNullException("table");
+
+            Func<int, string> header = c =>
+            {
+                if (names != null && c < names.Length && !string.IsNullOrWhiteSpace(names[c])) return names[c];
+                return table.Columns[c].ColumnName;
+            };
 
             using (XLWorkbook workbook = new XLWorkbook())
             {
                 IXLWorksheet sheet = workbook.Worksheets.Add("Расчёт");
 
-                // Заголовки
+                // Заголовок листа: название и период (если период передан в таблице)
+                sheet.Cell(1, 1).Value = string.Format("Расчёт заработной платы за {0} {1} г.",
+                    MonthNames[month - 1].ToLower(), year);
+                sheet.Range(1, 1, 1, Math.Max(1, table.Columns.Count)).Merge();
+                sheet.Cell(1, 1).Style.Font.SetFontName("Arial").SetFontSize(15).SetBold();
+                sheet.Cell(1, 1).Style.Font.FontColor = XLColor.FromHtml(InkColor);
+                sheet.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+                sheet.Row(1).Height = 26;
+
+                sheet.Cell(2, 1).Value = "Сформирован: " + DateTime.Now.ToString("dd.MM.yyyy HH:mm");
+                sheet.Range(2, 1, 2, Math.Max(1, table.Columns.Count)).Merge();
+                sheet.Cell(2, 1).Style.Font.SetFontName("Arial").SetFontSize(9.5);
+                sheet.Cell(2, 1).Style.Font.FontColor = XLColor.FromHtml("#5B6770");
+                sheet.Row(2).Height = 16;
+
+                // Шапка таблицы
+                int headerRow = 4;
                 for (int c = 0; c < table.Columns.Count; c++)
                 {
-                    IXLCell cell = sheet.Cell(1, c + 1);
-                    cell.Value = table.Columns[c].ColumnName;
-                    cell.Style.Font.Bold = true;
-                    cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#187740");
+                    IXLCell cell = sheet.Cell(headerRow, c + 1);
+                    cell.Value = header(c);
+                    cell.Style.Font.SetFontName("Arial").SetFontSize(10).SetBold();
+                    cell.Style.Fill.BackgroundColor = XLColor.FromHtml(HeaderFill);
                     cell.Style.Font.FontColor = XLColor.White;
                     cell.Style.Alignment.WrapText = true;
+                    cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                    cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                    cell.Style.Border.OutsideBorderColor = XLColor.FromHtml(HeaderFill);
+                }
+                sheet.Row(headerRow).Height = 34;
+
+                // Какие колонки числовые, решается по данным, а не по разбору строки:
+                // иначе «1-я пол.» превращалось в дату, а «Иванов, Пётр» — в число.
+                bool[] numeric = new bool[table.Columns.Count];
+                for (int c = 0; c < table.Columns.Count; c++)
+                {
+                    Type type = table.Columns[c].DataType;
+                    numeric[c] = type == typeof(decimal) || type == typeof(double) ||
+                                 type == typeof(int) || type == typeof(long) || type == typeof(float);
                 }
 
-                // Данные
+                // Данные: числа — числом (с двумя знаками), текст — текстом
                 for (int r = 0; r < table.Rows.Count; r++)
                 {
                     for (int c = 0; c < table.Columns.Count; c++)
                     {
+                        IXLCell cell = sheet.Cell(headerRow + 1 + r, c + 1);
+                        DrawCell(cell);
+
                         object value = table.Rows[r][c];
                         if (value == null || value == System.DBNull.Value) continue;
 
                         decimal number;
-                        if (NumberTextHelper.TryParse(value, out number))
-                            sheet.Cell(r + 2, c + 1).Value = number;
+                        if (numeric[c] && NumberTextHelper.TryParse(value, out number))
+                        {
+                            cell.Value = number;
+                            cell.Style.NumberFormat.Format = "#,##0.00";
+                            cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+                        }
                         else
-                            sheet.Cell(r + 2, c + 1).Value = value.ToString();
+                        {
+                            cell.Value = value.ToString();
+                            cell.Style.Alignment.WrapText = true;
+                        }
+                    }
+
+                    // Полосатая заливка чётных строк — так таблица читается легче
+                    if (r % 2 == 1)
+                    {
+                        IXLRange band = sheet.Range(headerRow + 1 + r, 1, headerRow + 1 + r, table.Columns.Count);
+                        band.Style.Fill.BackgroundColor = XLColor.FromHtml("#FAFBFA");
+                        band.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                        band.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                        band.Style.Border.OutsideBorderColor = XLColor.FromHtml("#C7CFD4");
+                        band.Style.Border.InsideBorderColor = XLColor.FromHtml("#C7CFD4");
+                    }
+                }
+
+                int lastRow = headerRow + table.Rows.Count;
+                int lastColumn = table.Columns.Count;
+
+                // Итоговая строка: суммы только по денежным колонкам
+                if (table.Rows.Count > 0)
+                {
+                    DrawTotalRow(sheet, lastRow + 1, 1, lastColumn);
+                    sheet.Cell(lastRow + 1, 1).Value = "Итого";
+
+                    for (int c = 0; c < table.Columns.Count; c++)
+                    {
+                        if (!numeric[c]) continue;
+
+                        string name = header(c);
+                        bool summable = name.IndexOf("руб", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        name.IndexOf("дн", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        name.IndexOf("ч.", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (!summable) continue;
+
+                        decimal sum = 0m;
+                        bool any = false;
+                        for (int r = 0; r < table.Rows.Count; r++)
+                        {
+                            decimal value;
+                            if (NumberTextHelper.TryParse(table.Rows[r][c], out value)) { sum += value; any = true; }
+                        }
+                        if (!any) continue;
+
+                        IXLCell cell = sheet.Cell(lastRow + 1, c + 1);
+                        cell.Value = sum;
+                        cell.Style.NumberFormat.Format = "#,##0.00";
+                        cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
                     }
                 }
 
                 sheet.Columns().AdjustToContents();
-                sheet.SheetView.FreezeRows(1);
+                for (int c = 1; c <= lastColumn; c++)
+                    if (sheet.Column(c).Width > 32) sheet.Column(c).Width = 32;
+
+                sheet.SheetView.FreezeRows(headerRow);
+                sheet.PageSetup.PageOrientation = XLPageOrientation.Landscape;
+                sheet.PageSetup.PaperSize = XLPaperSize.A4Paper;
+                sheet.PageSetup.FitToPages(1, 0);
+                sheet.PageSetup.PrintAreas.Add(1, 1, lastRow + 1, lastColumn);
+
                 workbook.SaveAs(filePath);
             }
         }
 
-        // Листок сотрудника: реквизиты, начисления и удержания с явным периодом
+        // =====================================================================
+        //  ОФОРМЛЕНИЕ ТАБЛИЦ (единый стиль для всех выгрузок)
+        // =====================================================================
+        private const string InkColor = "#1F2933";
+        private const string HeaderFill = "#187740";
+        private const string SubHeaderFill = "#E8F6ED";
+        private const string TotalFill = "#F4F6F5";
+
+        // Шапка таблицы: тёмная заливка, белый жирный шрифт, перенос строк
+        private static void DrawHeaderRow(IXLWorksheet sheet, int row, int firstColumn, params string[] titles)
+        {
+            for (int i = 0; i < titles.Length; i++)
+            {
+                IXLCell cell = sheet.Cell(row, firstColumn + i);
+                cell.Value = titles[i];
+                cell.Style.Font.SetFontName("Arial").SetFontSize(10).SetBold();
+                cell.Style.Font.FontColor = XLColor.White;
+                cell.Style.Fill.BackgroundColor = XLColor.FromHtml(HeaderFill);
+                cell.Style.Alignment.WrapText = true;
+                cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                cell.Style.Border.OutsideBorderColor = XLColor.FromHtml(HeaderFill);
+            }
+            sheet.Row(row).Height = 32;
+        }
+
+        // Ячейка таблицы: тонкая рамка, шрифт Arial, при необходимости перенос
+        private static void DrawCell(IXLCell cell, XLBorderStyleValues border = XLBorderStyleValues.Thin)
+        {
+            cell.Style.Font.SetFontName("Arial").SetFontSize(10);
+            cell.Style.Border.OutsideBorder = border;
+            cell.Style.Border.OutsideBorderColor = XLColor.FromHtml("#C7CFD4");
+            cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        }
+
+        // Итоговая строка: жирный шрифт и лёгкая заливка
+        private static void DrawTotalRow(IXLWorksheet sheet, int row, int firstColumn, int lastColumn)
+        {
+            IXLRange range = sheet.Range(row, firstColumn, row, lastColumn);
+            range.Style.Font.SetFontName("Arial").SetFontSize(10).SetBold();
+            range.Style.Fill.BackgroundColor = XLColor.FromHtml(TotalFill);
+            for (int c = firstColumn; c <= lastColumn; c++) DrawCell(sheet.Cell(row, c));
+            sheet.Row(row).Height = 20;
+        }
+
+        // =====================================================================
+        //  РАСЧЁТНЫЙ ЛИСТОК (структура как в бухгалтерской форме:
+        //  начисления слева, удержания справа, итоги и налоговая часть снизу)
+        // =====================================================================
         public static void ExportPayslip(System.Data.DataRow row, int month, int year,
                                          int halfMode, string filePath)
         {
@@ -894,96 +1047,288 @@ namespace PayrollClient.Services
             {
                 IXLWorksheet sheet = workbook.Worksheets.Add("Листок");
 
-                string fullName = row.Table.Columns.Contains("ФИО") && row["ФИО"] != System.DBNull.Value
-                    ? row["ФИО"].ToString()
-                    : string.Empty;
-
+                string fullName = Text(row, "ФИО");
                 string period = string.Format("{0} {1} г.", MonthNames[month - 1], year);
-                string half = halfMode == 1
-                    ? "1-я половина месяца (аванс)"
-                    : "2-я половина месяца (окончательный расчёт)";
 
-                // Шапка
-                sheet.Cell(1, 1).Value = "Расчётный листок";
-                sheet.Cell(1, 1).Style.Font.Bold = true;
-                sheet.Cell(1, 1).Style.Font.FontSize = 14;
+                // Название листка зависит от режима: «за 1-ю половину» / «за месяц»
+                string title = halfMode == 1
+                    ? string.Format("Расчётный листок за 1-ю половину {0} {1} г.", MonthNames[month - 1].ToLower(), year)
+                    : string.Format("Расчётный листок за {0} {1} г.", MonthNames[month - 1].ToLower(), year);
 
-                sheet.Cell(2, 1).Value = "Сотрудник:";
-                sheet.Cell(2, 2).Value = fullName;
+                sheet.Cell(1, 1).Value = title;
+                sheet.Range(1, 1, 1, 8).Merge();
+                sheet.Cell(1, 1).Style.Font.SetFontName("Arial").SetFontSize(15).SetBold();
+                sheet.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
-                sheet.Cell(3, 1).Value = "Период:";
-                sheet.Cell(3, 2).Value = period;
+                sheet.Cell(2, 1).Value = string.Format("Сотрудник: {0}   •   Период: {1}   •   Сформирован: {2}",
+                    fullName, period, DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
+                sheet.Range(2, 1, 2, 8).Merge();
+                sheet.Cell(2, 1).Style.Font.SetFontName("Arial").SetFontSize(9.5);
+                sheet.Cell(2, 1).Style.Font.FontColor = XLColor.FromHtml("#5B6770");
+                sheet.Cell(2, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
-                sheet.Cell(4, 1).Value = "Выплата:";
-                sheet.Cell(4, 2).Value = half;
+                sheet.Row(1).Height = 26;
+                sheet.Row(2).Height = 18;
 
-                sheet.Cell(5, 1).Value = "Сформирован:";
-                sheet.Cell(5, 2).Value = System.DateTime.Now.ToString("dd.MM.yyyy HH:mm");
+                if (halfMode == 1) DrawPayslipHalf1(sheet, row, month, year);
+                else DrawPayslipMonth(sheet, row, month, year);
 
-                for (int r = 2; r <= 5; r++)
-                    sheet.Cell(r, 1).Style.Font.Bold = true;
+                // Печать: книжная ориентация, по ширине страницы, повтор шапки
+                sheet.PageSetup.PageOrientation = XLPageOrientation.Portrait;
+                sheet.PageSetup.PaperSize = XLPaperSize.A4Paper;
+                sheet.PageSetup.FitToPages(1, 0);
+                sheet.PageSetup.Margins.SetLeft(0.4).SetRight(0.4).SetTop(0.5).SetBottom(0.5);
 
-                // Начисления и удержания — только те колонки, что есть в строке
-                string[] moneyColumns;
-                if (halfMode == 1)
-                {
-                    moneyColumns = new[]
-                    {
-                        "Оклад (50%), руб.", "Надбавка (50%), руб.", "Аванс (1-я пол.), руб."
-                    };
-                }
-                else
-                {
-                    moneyColumns = new[]
-                    {
-                        "Оклад, руб.", "Надбавка, руб.", "Б/О, руб.", "Вычет, руб.",
-                        "НДФЛ, руб.", "ФСЗН, руб.", "Профс., руб.",
-                        "1-я пол., руб.", "2-я пол., руб.", "К выплате, руб."
-                    };
-                }
-
-                int line = 7;
-                sheet.Cell(line, 1).Value = "Показатель";
-                sheet.Cell(line, 2).Value = "Сумма, руб.";
-                sheet.Cell(line, 1).Style.Font.Bold = true;
-                sheet.Cell(line, 2).Style.Font.Bold = true;
-                sheet.Range(line, 1, line, 2).Style.Fill.BackgroundColor = XLColor.FromHtml("#E8F6ED");
-                line++;
-
-                foreach (string column in moneyColumns)
-                {
-                    if (!row.Table.Columns.Contains(column)) continue;
-                    object raw = row[column];
-                    if (raw == null || raw == System.DBNull.Value) continue;
-
-                    decimal number;
-                    if (!NumberTextHelper.TryParse(raw, out number)) continue;
-
-                    sheet.Cell(line, 1).Value = column;
-                    sheet.Cell(line, 2).Value = number;
-                    sheet.Cell(line, 2).Style.NumberFormat.Format = "#,##0.00";
-                    line++;
-                }
-
-                // Итог
-                string totalColumn = halfMode == 1 ? "Аванс (1-я пол.), руб." : "К выплате, руб.";
-                if (row.Table.Columns.Contains(totalColumn))
-                {
-                    decimal total;
-                    if (NumberTextHelper.TryParse(row[totalColumn], out total))
-                    {
-                        sheet.Cell(line + 1, 1).Value = "К выплате:";
-                        sheet.Cell(line + 1, 1).Style.Font.Bold = true;
-                        sheet.Cell(line + 1, 2).Value = total;
-                        sheet.Cell(line + 1, 2).Style.Font.Bold = true;
-                        sheet.Cell(line + 1, 2).Style.NumberFormat.Format = "#,##0.00";
-                    }
-                }
-
-                sheet.Column(1).Width = 30;
-                sheet.Column(2).Width = 18;
                 workbook.SaveAs(filePath);
             }
+        }
+
+        // Листок за весь месяц: начисления и удержания рядом, как в форме
+        private static void DrawPayslipMonth(IXLWorksheet sheet, System.Data.DataRow row, int month, int year)
+        {
+            const int firstColumn = 1;
+            const int lastColumn = 7;
+            int line = 4;
+
+            // --- Начисления ---
+            sheet.Cell(line, firstColumn).Value = "НАЧИСЛЕНО";
+            sheet.Range(line, firstColumn, line, lastColumn).Merge();
+            sheet.Cell(line, firstColumn).Style.Font.SetFontName("Arial").SetFontSize(11).SetBold();
+            sheet.Cell(line, firstColumn).Style.Fill.BackgroundColor = XLColor.FromHtml(SubHeaderFill);
+            sheet.Cell(line, firstColumn).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+            sheet.Row(line).Height = 22;
+            line++;
+
+            DrawHeaderRow(sheet, line, firstColumn,
+                "Вид начисления", "Дни", "Часы", "%", "Сумма, руб.", "Удержания", "Сумма, руб.");
+            int headerRow = line;
+            int firstDataRow = line + 1;
+            line++;
+
+            decimal rate = Number(row, "Ставка");
+            decimal days = Number(row, "Дни дн.");
+            decimal hours = Number(row, "Часы ч.");
+            if (days <= 0) days = Number(row, "Дни (1-я пол.) дн.");
+
+            // Начисления: оклад и надбавка в процентах от оклада
+            List<Tuple<string, string, string, string, decimal>> charges =
+                new List<Tuple<string, string, string, string, decimal>>();
+            decimal baseSalary = Number(row, "Оклад руб.");
+            decimal bonus = Number(row, "Надбавка руб.");
+            if (baseSalary != 0) charges.Add(Tuple.Create("Оклад", Dec(days), Dec(hours), "100,0", baseSalary));
+            if (bonus != 0)
+            {
+                string percent = baseSalary > 0 ? (bonus / baseSalary * 100m).ToString("0.0", CultureInfo.CurrentCulture) : "—";
+                charges.Add(Tuple.Create("Надбавка", Dec(days), Dec(hours), percent, bonus));
+            }
+            decimal sick = Number(row, "Б/О руб.");
+            if (sick != 0) charges.Add(Tuple.Create("Больничный / отпуск", "—", "—", "—", sick));
+
+            // Удержания
+            List<Tuple<string, decimal>> deductions = new List<Tuple<string, decimal>>();
+            decimal tax = Number(row, "НДФЛ руб.");
+            decimal fszen = Number(row, "ФСЗН руб.");
+            decimal union = Number(row, "Профс. руб.");
+            if (tax != 0) deductions.Add(Tuple.Create("Подоходный налог (13%)", tax));
+            if (fszen != 0) deductions.Add(Tuple.Create("Пенсионный взнос (1%)", fszen));
+            if (union != 0) deductions.Add(Tuple.Create("Профсоюзный взнос (1%)", union));
+
+            int lines = Math.Max(charges.Count, deductions.Count);
+            for (int i = 0; i < lines; i++)
+            {
+                for (int c = firstColumn; c <= lastColumn; c++) DrawCell(sheet.Cell(line, c));
+
+                if (i < charges.Count)
+                {
+                    var item = charges[i];
+                    sheet.Cell(line, 1).Value = item.Item1;
+                    sheet.Cell(line, 2).Value = item.Item2;
+                    sheet.Cell(line, 3).Value = item.Item3;
+                    sheet.Cell(line, 4).Value = item.Item4;
+                    sheet.Cell(line, 5).Value = item.Item5;
+                    sheet.Cell(line, 5).Style.NumberFormat.Format = "#,##0.00";
+                    sheet.Cell(line, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    sheet.Cell(line, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    sheet.Cell(line, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                }
+
+                if (i < deductions.Count)
+                {
+                    sheet.Cell(line, 6).Value = deductions[i].Item1;
+                    sheet.Cell(line, 7).Value = deductions[i].Item2;
+                    sheet.Cell(line, 7).Style.NumberFormat.Format = "#,##0.00";
+                }
+                line++;
+            }
+
+            // Итого начислено / удержано
+            decimal gross = baseSalary + bonus + sick;
+            decimal held = tax + fszen + union;
+
+            DrawTotalRow(sheet, line, firstColumn, lastColumn);
+            sheet.Cell(line, 1).Value = "Итого начислено";
+            sheet.Range(line, 1, line, 4).Merge();
+            sheet.Cell(line, 5).Value = gross;
+            sheet.Cell(line, 5).Style.NumberFormat.Format = "#,##0.00";
+            sheet.Cell(line, 6).Value = "Итого удержано";
+            sheet.Cell(line, 7).Value = held;
+            sheet.Cell(line, 7).Style.NumberFormat.Format = "#,##0.00";
+            line++;
+
+            // К выплате (крупно, с рамкой)
+            decimal net = Number(row, "К выплате руб.");
+            sheet.Cell(line, 1).Value = "К ВЫПЛАТЕ";
+            sheet.Range(line, 1, line, 6).Merge();
+            sheet.Cell(line, 7).Value = net;
+            sheet.Cell(line, 7).Style.NumberFormat.Format = "#,##0.00";
+            IXLRange total = sheet.Range(line, 1, line, lastColumn);
+            total.Style.Font.SetFontName("Arial").SetFontSize(12).SetBold();
+            total.Style.Fill.BackgroundColor = XLColor.FromHtml(SubHeaderFill);
+            total.Style.Border.OutsideBorder = XLBorderStyleValues.Medium;
+            total.Style.Border.OutsideBorderColor = XLColor.FromHtml(HeaderFill);
+            sheet.Row(line).Height = 26;
+            line += 2;
+
+            // Выплата по половинам месяца
+            decimal firstHalf = Number(row, "1-я пол. руб.");
+            decimal secondHalf = Number(row, "2-я пол. руб.");
+            if (firstHalf != 0 || secondHalf != 0)
+            {
+                DrawHeaderRow(sheet, line, firstColumn, "Выплата", "Период", "Сумма, руб.");
+                sheet.Range(line, 3, line, lastColumn).Merge();
+                line++;
+
+                string[,] parts =
+                {
+                    { "1-я половина", "с 1 по 15 число" },
+                    { "2-я половина", "с 16 по последнее число" }
+                };
+                decimal[] sums = { firstHalf, secondHalf };
+                for (int i = 0; i < 2; i++)
+                {
+                    for (int c = firstColumn; c <= lastColumn; c++) DrawCell(sheet.Cell(line, c));
+                    sheet.Cell(line, 1).Value = parts[i, 0];
+                    sheet.Cell(line, 2).Value = parts[i, 1];
+                    sheet.Range(line, 3, line, lastColumn).Merge();
+                    sheet.Cell(line, 3).Value = sums[i];
+                    sheet.Cell(line, 3).Style.NumberFormat.Format = "#,##0.00";
+                    line++;
+                }
+                line++;
+            }
+
+            // Налоговая часть
+            decimal deduction = Number(row, "Вычет руб.");
+            decimal taxable = gross - deduction;
+            if (taxable < 0) taxable = 0;
+
+            sheet.Cell(line, 1).Value = string.Format("Для расчёта подоходного налога за {0} {1}:",
+                MonthNames[month - 1].ToLower(), year);
+            sheet.Range(line, 1, line, lastColumn).Merge();
+            sheet.Cell(line, 1).Style.Font.SetFontName("Arial").SetFontSize(10.5).SetBold();
+            line++;
+
+            string[,] taxRows =
+            {
+                { "Начислено для подоходного", gross.ToString("N2") },
+                { "Вычеты", deduction.ToString("N2") },
+                { "Облагаемая сумма", taxable.ToString("N2") },
+                { "Удержано подоходного налога", tax.ToString("N2") }
+            };
+            for (int i = 0; i < taxRows.GetLength(0); i++)
+            {
+                for (int c = firstColumn; c <= lastColumn; c++) DrawCell(sheet.Cell(line, c));
+                sheet.Cell(line, 1).Value = taxRows[i, 0];
+                sheet.Range(line, 1, line, 4).Merge();
+                sheet.Cell(line, 5).Value = taxRows[i, 1];
+                sheet.Cell(line, 5).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+                line++;
+            }
+
+            FinishSheet(sheet, headerRow, firstDataRow, lastColumn);
+        }
+
+        // Листок за 1-ю половину: аванс и его состав
+        private static void DrawPayslipHalf1(IXLWorksheet sheet, System.Data.DataRow row, int month, int year)
+        {
+            const int firstColumn = 1;
+            const int lastColumn = 5;
+            int line = 4;
+
+            DrawHeaderRow(sheet, line, firstColumn, "Вид выплаты", "Дни (1-я пол.)", "Часы (1-я пол.)", "%", "Сумма, руб.");
+            int headerRow = line;
+            line++;
+
+            decimal days = Number(row, "Дни (1-я пол.) дн.");
+            decimal hours = Number(row, "Часы (1-я пол.) ч.");
+            decimal salaryHalf = Number(row, "Оклад (50%) руб.");
+            decimal bonusHalf = Number(row, "Надбавка (50%) руб.");
+            decimal advance = Number(row, "Аванс (1-я пол.) руб.");
+
+            List<Tuple<string, decimal>> rows = new List<Tuple<string, decimal>>();
+            if (salaryHalf != 0) rows.Add(Tuple.Create("Оклад (50% месячного оклада)", salaryHalf));
+            if (bonusHalf != 0) rows.Add(Tuple.Create("Надбавка (50% месячной надбавки)", bonusHalf));
+
+            foreach (var item in rows)
+            {
+                for (int c = firstColumn; c <= lastColumn; c++) DrawCell(sheet.Cell(line, c));
+                sheet.Cell(line, 1).Value = item.Item1;
+                sheet.Cell(line, 2).Value = Dec(days);
+                sheet.Cell(line, 3).Value = Dec(hours);
+                sheet.Cell(line, 4).Value = "50,0";
+                sheet.Cell(line, 5).Value = item.Item2;
+                sheet.Cell(line, 5).Style.NumberFormat.Format = "#,##0.00";
+                sheet.Cell(line, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                sheet.Cell(line, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                line++;
+            }
+
+            DrawTotalRow(sheet, line, firstColumn, lastColumn);
+            sheet.Cell(line, 1).Value = "АВАНС ЗА 1-Ю ПОЛОВИНУ";
+            sheet.Range(line, 1, line, 4).Merge();
+            sheet.Cell(line, 5).Value = advance;
+            sheet.Cell(line, 5).Style.NumberFormat.Format = "#,##0.00";
+            line++;
+
+            line++;
+            sheet.Cell(line, 1).Value = "Аванс выплачивается в середине месяца; окончательный расчёт — по итогам месяца.";
+            sheet.Range(line, 1, line, lastColumn).Merge();
+            sheet.Cell(line, 1).Style.Font.SetFontName("Arial").SetFontSize(9);
+            sheet.Cell(line, 1).Style.Font.FontColor = XLColor.FromHtml("#5B6770");
+            sheet.Cell(line, 1).Style.Alignment.WrapText = true;
+
+            FinishSheet(sheet, headerRow, headerRow + 1, lastColumn);
+        }
+
+        // Общая отделка листа: ширины колонок, границы печати, закрепление шапки
+        private static void FinishSheet(IXLWorksheet sheet, int headerRow, int firstDataRow, int lastColumn)
+        {
+            sheet.Column(1).Width = 34;
+            for (int c = 2; c <= lastColumn; c++) sheet.Column(c).Width = 15;
+            sheet.Column(lastColumn).Width = 16;
+
+            sheet.SheetView.FreezeRows(firstDataRow - 1);
+            sheet.PageSetup.PrintAreas.Add(1, 1, sheet.LastRowUsed().RowNumber(), lastColumn);
+        }
+
+        private static string Text(System.Data.DataRow row, string column)
+        {
+            if (!row.Table.Columns.Contains(column)) return string.Empty;
+            object raw = row[column];
+            return raw == null || raw == System.DBNull.Value ? string.Empty : raw.ToString();
+        }
+
+        private static decimal Number(System.Data.DataRow row, string column)
+        {
+            if (!row.Table.Columns.Contains(column)) return 0m;
+            decimal value;
+            return NumberTextHelper.TryParse(row[column], out value) ? value : 0m;
+        }
+
+        // Дни и часы выводятся без лишних нулей
+        private static string Dec(decimal value)
+        {
+            return value == 0m ? "—" : value.ToString("0.#", CultureInfo.CurrentCulture);
         }
 
         private static int CountWorkingDays(int year, int month)
