@@ -618,11 +618,9 @@ namespace PayrollClient.Views
 
             header.Children.Add(new TextBlock
             {
-                Text = string.Format("Сформировано {0}   •   {1}",
-                    DateTime.Now.ToString("dd.MM.yyyy HH:mm"), Localization.T("chart.printHint")),
+                Text = "Сформировано " + DateTime.Now.ToString("dd.MM.yyyy HH:mm"),
                 FontSize = 8.5,
                 Foreground = Brushes.Gray,
-                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 2, 0, 0)
             });
 
@@ -639,7 +637,11 @@ namespace PayrollClient.Views
             int[,] layout = { { 1, 0, 0 }, { 2, 0, 1 }, { 3, 1, 0 }, { 4, 1, 1 } };
             for (int i = 0; i < 4; i++)
             {
-                Border cell = PrintChartBlock(Localization.T("chart.title" + layout[i, 0]), layout[i, 0]);
+                // На листе номер не нужен: заголовок и так подписан,
+                // а «1.», «2.» — это нумерация экрана «Главная».
+                string title = Localization.T("chart.title" + layout[i, 0])
+                    .Replace(layout[i, 0] + ". ", string.Empty);
+                Border cell = PrintChartBlock(title, layout[i, 0]);
                 Grid.SetRow(cell, layout[i, 1]);
                 Grid.SetColumn(cell, layout[i, 2]);
                 charts.Children.Add(cell);
@@ -689,7 +691,9 @@ namespace PayrollClient.Views
         {
             // Высота графика на листе фиксированная: страница печати измеряется
             // без ограничения по высоте, и «звёздная» строка схлопнулась бы в 0.
-            const double chartHeight = 400;
+            // 330 pt × 2 ряда + поля + шапка = лист A4 целиком.
+            // При 400 pt нижний ряд уходил за край страницы и обрезался.
+            const double chartHeight = 330;
 
             Grid block = new Grid { Margin = new Thickness(4) };
             block.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

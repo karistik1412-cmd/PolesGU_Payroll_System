@@ -116,9 +116,11 @@ namespace PayrollClient.Controls
             Brush textBrush = (Brush)Application.Current.Resources["TextPrimary"];
             Brush dimBrush = (Brush)Application.Current.Resources["TextSecondary"];
 
-            double leftLabels = Math.Min(width * 0.36, 190);
-            double rightLabels = 64;
-            double plotWidth = Math.Max(20, width - leftLabels - rightLabels - 6);
+            // Название кафедры выводится ВНУТРИ полосы «Начислено»: слева под него
+            // не хватало места, и от названия оставалось «Информацион…».
+            // Суммы стоят справа в отдельной колонке.
+            double rightValues = 78;
+            double plotWidth = Math.Max(40, width - rightValues - 10);
             double maxValue = _items.Max(i => Math.Max(i.Primary, i.Secondary));
             if (maxValue <= 0) maxValue = 1;
 
@@ -130,36 +132,43 @@ namespace PayrollClient.Controls
                 BarItem item = _items[r];
                 double rowTop = r * rowHeight;
 
-                // Подпись кафедры слева (обрезаем длинные названия многоточием)
-                TextBlock label = new TextBlock
-                {
-                    Text = Shorten(item.Label, 24),
-                    FontSize = 11,
-                    Foreground = dimBrush,
-                    TextAlignment = TextAlignment.Right,
-                    Width = leftLabels - 10,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                };
-                Canvas.SetLeft(label, 0);
-                Canvas.SetTop(label, rowTop + rowHeight / 2 - 9);
-                _canvas.Children.Add(label);
-
-                double barHeight = Math.Min(13, Math.Max(7, rowHeight / 3.2));
+                double barHeight = Math.Min(15, Math.Max(8, rowHeight / 3.4));
                 double grossTop = rowTop + rowHeight / 2 - barHeight - 1;
                 double netTop = rowTop + rowHeight / 2 + 1;
 
-                AddBar(leftLabels, grossTop, plotWidth * (item.Secondary / maxValue), barHeight, muted, mutedBorder);
-                AddBar(leftLabels, netTop, plotWidth * (item.Primary / maxValue), barHeight, primary, primary);
+                double grossWidth = Math.Max(2, plotWidth * (item.Secondary / maxValue));
+                double netWidth = Math.Max(2, plotWidth * (item.Primary / maxValue));
 
-                // Подпись суммы у полосы «К выплате»
+                AddBar(0, grossTop, grossWidth, barHeight, muted, mutedBorder);
+                AddBar(0, netTop, netWidth, barHeight, primary, primary);
+
+                // Название — на полосе, с внутренним отступом; если полоса узкая,
+                // подпись всё равно читается (рисуется поверх заливки).
+                TextBlock name = new TextBlock
+                {
+                    Text = item.Label,
+                    FontSize = 10.5,
+                    Foreground = textBrush,
+                    Width = Math.Max(60, grossWidth - 12),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.NoWrap,
+                    ToolTip = item.Label
+                };
+                Canvas.SetLeft(name, 8);
+                Canvas.SetTop(name, grossTop + (barHeight - 14) / 2);
+                _canvas.Children.Add(name);
+
+                // Суммы — справа, в одну колонку, без наезда на полосы
                 TextBlock netValue = new TextBlock
                 {
                     Text = item.Primary.ToString("N2"),
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = textBrush
+                    Foreground = textBrush,
+                    Width = rightValues,
+                    TextAlignment = TextAlignment.Right
                 };
-                Canvas.SetLeft(netValue, leftLabels + plotWidth * (item.Primary / maxValue) + 6);
+                Canvas.SetLeft(netValue, width - rightValues - 2);
                 Canvas.SetTop(netValue, netTop - 2);
                 _canvas.Children.Add(netValue);
 
@@ -167,9 +176,11 @@ namespace PayrollClient.Controls
                 {
                     Text = item.Secondary.ToString("N2"),
                     FontSize = 10,
-                    Foreground = dimBrush
+                    Foreground = dimBrush,
+                    Width = rightValues,
+                    TextAlignment = TextAlignment.Right
                 };
-                Canvas.SetLeft(grossValue, leftLabels + plotWidth * (item.Secondary / maxValue) + 6);
+                Canvas.SetLeft(grossValue, width - rightValues - 2);
                 Canvas.SetTop(grossValue, grossTop - 2);
                 _canvas.Children.Add(grossValue);
             }
@@ -193,11 +204,6 @@ namespace PayrollClient.Controls
             _canvas.Children.Add(rect);
         }
 
-        private static string Shorten(string text, int max)
-        {
-            if (string.IsNullOrEmpty(text)) return string.Empty;
-            return text.Length <= max ? text : text.Substring(0, max - 1) + "…";
-        }
     }
 
     // =====================================================================
@@ -667,10 +673,12 @@ namespace PayrollClient.Controls
             Brush primary = (Brush)Application.Current.Resources["ChartPrimary"];
             Brush dim = (Brush)Application.Current.Resources["TextSecondary"];
 
-            double left = 40;
-            double right = 8;
+            double left = 46;
+            double right = 10;
             double top = 10;
-            double bottom = 42;
+            // Подписи ФИО наклонены под 60°: под осью нужно заметно больше
+            // места, иначе они упираются в рамку и обрезаются.
+            double bottom = 96;
             double plotW = Math.Max(20, width - left - right);
             double plotH = Math.Max(20, height - top - bottom);
 
@@ -694,7 +702,7 @@ namespace PayrollClient.Controls
                     Text = v.ToString("0"),
                     FontSize = 9.5,
                     Foreground = dim,
-                    Width = 34,
+                    Width = 42,
                     TextAlignment = TextAlignment.Right
                 };
                 Canvas.SetLeft(valueLabel, 0);
@@ -702,14 +710,8 @@ namespace PayrollClient.Controls
                 _canvas.Children.Add(valueLabel);
             }
 
-            // Слот не уже 46 px: иначе подписи ФИО наезжают друг на друга.
-            // Если сотрудников много, график становится шире карточки и
-            // прокручивается по горизонтали.
-            // Слот шире, если сотрудников мало, и уже — если много.
-            // При 27 сотрудниках слот 46 px давал слишком много подписей
-            // в ряд, поэтому минимум уменьшен, а размер шрифта ниже.
-            double minSlot = 30;
-            double slot = Math.Max(minSlot, Math.Min(90, plotW / Math.Max(1, _items.Count)));
+double minSlot = 34;
+            double slot = Math.Max(minSlot, Math.Min(110, plotW / Math.Max(1, _items.Count)));
             double contentWidth = slot * _items.Count;
 
             _canvas.Width = left + contentWidth + right;

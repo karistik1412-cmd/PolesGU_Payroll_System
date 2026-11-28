@@ -15,8 +15,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock x:Name="lblHint" Grid.Row="0"
-                   Style="{StaticResource HintText}" Margin="0,0,0,10" TextWrapping="Wrap" />
+        <TextBlock x:Name="lblHint" Grid.Row="0" Visibility="Collapsed" Margin="0" />
 
         <!-- Содержимое просмотра создаётся в коде: DocumentViewer — со своей
              панелью инструментов и поиском по документу, она только мешала. -->
