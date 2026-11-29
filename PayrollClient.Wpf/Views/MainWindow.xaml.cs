@@ -13,6 +13,7 @@ using PayrollClient.Controls;
 using PayrollClient.Network;
 using PayrollClient.Services;
 using PayrollServer.Logic;
+using System.ComponentModel;
 using Localization = PayrollClient.Services.Localization; // снимает конфликт с System.Windows.Localization
 
 namespace PayrollClient.Views
@@ -63,14 +64,6 @@ namespace PayrollClient.Views
         private DataGrid _payrollGrid;
         private int _payrollHalf = 2;
 
-        // Фильтр таблицы расчёта: колонка, условие и значение.
-        // Пустая колонка — фильтр выключен и показываются все сотрудники.
-        private string _payrollFilterColumn = string.Empty;
-        // В _payrollFilterOp лежит готовое выражение для RowFilter, а
-        // _payrollFilterCaption — то, что видно на кнопке.
-        private string _payrollFilterOp = string.Empty;
-        private string _payrollFilterCaption = string.Empty;
-        private Button _payrollFilterButton;
 
         // --- Состояние экрана «Пользователи» ---
         private DataTable _users;
@@ -315,11 +308,6 @@ namespace PayrollClient.Views
         private void ResetToolbar(bool showSearch = true, bool showPeriod = true)
         {
             actionBar.Children.Clear();
-
-            // Фильтр таблицы живёт до перезагрузки раздела: после неё
-            // действовал бы уже на другом наборе строк.
-            ClearPayrollColumnFilter();
-            _payrollFilterButton = null;   // кнопка создаётся заново
 
             // Порядок на всех экранах одинаковый: сначала поиск, затем дата.
             // Если поиска нет (например, «Главная»), строка начинается с даты.
@@ -1284,6 +1272,7 @@ namespace PayrollClient.Views
             };
             _employeesGrid = grid;
             EnableWheelScroll(grid);
+            EnableSortByHeader(grid);
             BuildEmployeeColumns(grid);
 
             grid.SelectionChanged += (s, e) => UpdateEmployeeFooter();
@@ -1509,6 +1498,10 @@ namespace PayrollClient.Views
             DataTable copy = new DataTable();
             foreach (DataColumn column in table.Columns)
             {
+                // Служебные ключи сортировки на сервер не нужны
+                if (column.ColumnName == SortFactDaysColumn ||
+                    column.ColumnName == SortFactHoursColumn) continue;
+
                 string name;
                 if (!_originalColumns.TryGetValue(column.ColumnName, out name)) name = column.ColumnName;
                 copy.Columns.Add(name, column.DataType);
@@ -1516,9 +1509,14 @@ namespace PayrollClient.Views
 
             foreach (DataRow row in table.Rows)
             {
-                object[] values = new object[table.Columns.Count];
-                for (int i = 0; i < table.Columns.Count; i++) values[i] = row[i];
-                copy.Rows.Add(values);
+                List<object> values = new List<object>();
+                foreach (DataColumn column in table.Columns)
+                {
+                    if (column.ColumnName == SortFactDaysColumn ||
+                        column.ColumnName == SortFactHoursColumn) continue;
+                    values.Add(row[column]);
+                }
+                copy.Rows.Add(values.ToArray());
             }
 
             return copy;
@@ -1547,6 +1545,132 @@ namespace PayrollClient.Views
 
             grid.Loaded -= OnGridLoadedForWheel;
             grid.Loaded += OnGridLoadedForWheel;
+        }
+
+        // Скрытые числовые ключи сортировки для столбцов «факт/норма».
+        // В таблице значения выглядят как «18/21», и по тексту «9/21» встало бы
+        // после «18/21». Поэтому рядом лежит число факта — по нему и сортируем.
+        private const string SortFactDaysColumn = "СортДниФакт";
+        private const string SortFactHoursColumn = "СортЧасыФакт";
+
+        private static void PreparePairSortKeys(DataTable table)
+        {
+            if (table == null) return;
+
+            AddFactSortKey(table, "Дни, дн.", SortFactDaysColumn);
+            AddFactSortKey(table, "Часы, ч.", SortFactHoursColumn);
+        }
+
+        private static void AddFactSortKey(DataTable table, string source, string keyName)
+        {
+            DataColumn sourceColumn = FindColumn(table, source);
+            if (sourceColumn == null) return;
+
+            if (!table.Columns.Contains(keyName))
+                table.Columns.Add(keyName, typeof(double));
+
+            foreach (DataRow row in table.Rows)
+            {
+                string text = row[sourceColumn] == DBNull.Value ? string.Empty : row[sourceColumn].ToString();
+                int slash = text.IndexOf('/');
+                if (slash > 0) text = text.Substring(0, slash);
+
+                double number;
+                row[keyName] = double.TryParse(text.Replace(',', '.'), NumberStyles.Any,
+                    CultureInfo.InvariantCulture, out number) ? number : 0d;
+            }
+        }
+
+        // Столбец, по которому реально сортируем
+        private static string SortFieldFor(string field)
+        {
+            if (string.Equals(SafeColumnName(field), SafeColumnName("Дни, дн."), StringComparison.OrdinalIgnoreCase))
+                return SortFactDaysColumn;
+            if (string.Equals(SafeColumnName(field), SafeColumnName("Часы, ч."), StringComparison.OrdinalIgnoreCase))
+                return SortFactHoursColumn;
+            return field;
+        }
+
+        // Сортировка по нажатию на заголовок столбца.
+        // Сама DataGrid передаёт в DataView.Sort имя вида «[К выплате руб]»,
+        // а привязка в таблице с путём «[К выплате руб.]»; расхождение
+        // и приводило к исключению «Тип [] не имеет свойства». Поэтому
+        // сортируем сами: повторный клик меняет направление, третий —
+        // возвращает исходный порядок строк расчёта.
+        private static void EnableSortByHeader(DataGrid grid)
+        {
+            if (grid == null) return;
+            grid.Sorting -= OnGridSorting;
+            grid.Sorting += OnGridSorting;
+        }
+
+        private static void OnGridSorting(object sender, DataGridSortingEventArgs e)
+        {
+            DataGrid grid = sender as DataGrid;
+            DataView view = grid == null ? null : grid.ItemsSource as DataView;
+            if (view == null)
+            {
+                // Таблица на объектах — пусть сортирует сама DataGrid
+                return;
+            }
+
+            e.Handled = true;
+
+            DataGridTextColumn textColumn = e.Column as DataGridTextColumn;
+            if (textColumn == null) return;
+
+            string field = BindingField(textColumn);
+            if (field.Length == 0 || !view.Table.Columns.Contains(field)) return;
+
+            // «Дни, дн.» и «Часы, ч.» сортируем по числу факта, а не по тексту
+            string sortField = SortFieldFor(field);
+            if (!view.Table.Columns.Contains(sortField)) sortField = field;
+
+            ListSortDirection direction;
+            if (e.Column.SortDirection == null) direction = ListSortDirection.Descending;
+            else if (e.Column.SortDirection == ListSortDirection.Descending) direction = ListSortDirection.Ascending;
+            else
+            {
+                // Третий клик — исходный порядок: он приходит с сервера
+                ClearSort(grid, view);
+                return;
+            }
+
+            try
+            {
+                // Имя столбца уже очищено от запятых и скобок, поэтому
+                // подставляем его как есть — без экранирования.
+                view.Sort = string.Format("[{0}] {1}", sortField,
+                    direction == ListSortDirection.Ascending ? "ASC" : "DESC");
+            }
+            catch (Exception)
+            {
+                // Значения вида «18/21» сортируются как текст — это нормально,
+                // поэтому исключение пользователю не показываем.
+                return;
+            }
+
+            foreach (DataGridColumn column in grid.Columns)
+                column.SortDirection = null;
+            e.Column.SortDirection = direction;
+        }
+
+        // Снимает сортировку и возвращает исходный порядок строк расчёта
+        private static void ClearSort(DataGrid grid, DataView view)
+        {
+            foreach (DataGridColumn column in grid.Columns) column.SortDirection = null;
+            view.Sort = string.Empty;
+        }
+
+        // Имя поля из привязки столбца: «[К выплате руб.]» → «К выплате руб.»
+        private static string BindingField(DataGridTextColumn column)
+        {
+            System.Windows.Data.Binding binding = column.Binding as System.Windows.Data.Binding;
+            if (binding == null) return string.Empty;
+
+            string path = binding.Path.Path;
+            if (string.IsNullOrEmpty(path)) return string.Empty;
+            return path.Trim('[', ']').Replace("\]", "]");
         }
 
         private static void OnGridLoadedForWheel(object sender, RoutedEventArgs e)
@@ -1864,6 +1988,7 @@ namespace PayrollClient.Views
             };
             _timesheetGrid = grid;
             EnableWheelScroll(grid);
+            EnableSortByHeader(grid);
 
             BuildTimesheetColumns(grid);
             grid.ContextMenu = BuildTimesheetContextMenu();
@@ -2168,8 +2293,6 @@ namespace PayrollClient.Views
             AddAction(Localization.T("payroll.save"), "PrimaryButton", OnSavePayroll);
             AddAction(Localization.T("payroll.export"), "OutlineButton", OnExportPayroll);
             AddAction(Localization.T("payroll.payslip"), "OutlineButton", OnPayslipPayroll);
-            _payrollFilterButton = AddAction(Localization.T("payroll.filter"),
-                _payrollFilterColumn.Length > 0 ? "PrimaryButton" : "OutlineButton", OnPayrollFilterClick);
             AddAction(Localization.T("common.refresh"), "OutlineButton", (s, e) => LoadPayroll());
 
             pageHost.Children.Clear();
@@ -2231,6 +2354,7 @@ namespace PayrollClient.Views
             };
             _payrollGrid = grid;
             EnableWheelScroll(grid);
+            EnableSortByHeader(grid);
             BuildPayrollColumns(grid);
             grid.ContextMenu = BuildPayrollContextMenu();
             card.Child = grid;
@@ -2349,6 +2473,7 @@ namespace PayrollClient.Views
                             "НДФЛ, руб.", "ФСЗН, руб.", "Профс., руб.",
                             "1-я пол., руб.", "2-я пол., руб.", "К выплате, руб." },
                     new[] { "Дни (1-я пол.), дн.", "Дни, дн." });
+                PreparePairSortKeys(_payrollResult);
                 _payrollView = _payrollResult == null ? null : _payrollResult.DefaultView;
 
                 BuildPayrollColumns(_payrollGrid);
@@ -2362,327 +2487,16 @@ namespace PayrollClient.Views
             }
         }
 
-        // Поиск по ФИО в таблице расчёта.
-        // Поиск и фильтр по столбцу складываются: убрав фамилию из поиска,
-        // пользователь продолжает видеть отфильтрованные строки.
+        // Поиск по ФИО в таблице расчёта
         private void ApplyPayrollFilter()
-        {
-            ApplyPayrollColumnFilter();
-        }
-
-        // =====================================================================
-        //  Фильтр таблицы расчёта
-        //
-        //  Меню строится по столбцам текущей таблицы, поэтому одинаково
-        //  подходит и листку за месяц, и листку за 1-ю половину: в авансе
-        //  фильтры «Оклад», «Аванс», «Дни», «Часы», в месячном — «К выплате»,
-        //  «1-я пол.», «2-я пол.» и удержания.
-        //
-        //  Условия: равно, не равно, больше, меньше, «не пусто», плюс
-        //  «только с отклонением» (часы/дни меньше нормы, есть Б/О).
-        // =====================================================================
-        private void OnPayrollFilterClick(object sender, RoutedEventArgs e)
-        {
-            if (_payrollGrid == null) return;
-
-            ContextMenu menu = new ContextMenu();
-
-            // 1) Сброс
-            MenuItem reset = CreateMenuItem(Localization.T("payroll.filterReset"), (s, ev) =>
-            {
-                ClearPayrollColumnFilter();
-                ApplyPayrollColumnFilter();
-            });
-            reset.IsEnabled = _payrollFilterColumn.Length > 0;
-            if (_payrollFilterColumn.Length == 0) reset.FontWeight = FontWeights.SemiBold;
-            menu.Items.Add(reset);
-            menu.Items.Add(new Separator());
-
-            // 2) Колонки: у каждой — свои условия
-            foreach (DataGridColumn column in _payrollGrid.Columns)
-            {
-                string field = ColumnField(column);
-                if (field.Length == 0) continue;
-
-                MenuItem columnItem = new MenuItem
-                {
-                    Header = PayrollColumnMenuTitle(column.Header == null ? field : column.Header.ToString()),
-                    Padding = new Thickness(10, 4, 16, 4),
-                    FontWeight = field == _payrollFilterColumn ? FontWeights.SemiBold : FontWeights.Normal
-                };
-                columnItem.Items.Add(BuildConditionMenu(field));
-                menu.Items.Add(columnItem);
-            }
-
-            menu.PlacementTarget = _payrollFilterButton != null
-                ? (UIElement)_payrollFilterButton
-                : (UIElement)_payrollGrid;
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-            menu.IsOpen = true;
-        }
-
-        // Условия для одной колонки
-        private MenuItem BuildConditionMenu(string field)
-        {
-            MenuItem conditions = new MenuItem
-            {
-                Header = Localization.T("payroll.filterLabel") + ": " + ColumnTitle(field),
-                Padding = new Thickness(10, 4, 16, 4)
-            };
-
-            // Сначала готовые варианты — они закрывают почти все случаи
-            // без ввода числа: «только с отклонением», «не пусто».
-            foreach (PayrollQuickFilter quick in PayrollQuickFilters(field))
-            {
-                string title = quick.Title;
-                string expression = quick.Expression;
-                conditions.Items.Add(CreateMenuItem(title, (s, ev) =>
-                {
-                    _payrollFilterColumn = field;
-                    _payrollFilterOp = expression;
-                    _payrollFilterCaption = title;
-                    ApplyPayrollColumnFilter();
-                }));
-            }
-
-            // Затем — значения, которые уже есть в столбце: число вводить
-            // вручную не нужно, выбираем из готового списка.
-            List<decimal> values = PayrollNumericValues(field);
-            if (values.Count == 0) return conditions;
-
-            if (conditions.Items.Count > 0) conditions.Items.Add(new Separator());
-
-            MenuItem byValue = new MenuItem
-            {
-                Header = Localization.T("payroll.filterByValue"),
-                Padding = new Thickness(10, 4, 16, 4)
-            };
-
-            foreach (decimal value in values)
-            {
-                decimal chosen = value;
-                byValue.Items.Add(CreateMenuItem(value.ToString("0.##"), (s, ev) =>
-                {
-                    _payrollFilterColumn = field;
-                    _payrollFilterOp = BuildValueExpression(field, chosen);
-                    _payrollFilterCaption = string.Format("{0} = {1}",
-                        ColumnTitle(field), chosen.ToString("0.##"));
-                    ApplyPayrollColumnFilter();
-                }));
-            }
-
-            conditions.Items.Add(byValue);
-            return conditions;
-        }
-
-        // В шапке таблицы у парных столбцов стоит «Дни, дн.» — для фильтра
-        // выбираем понятное «Дни (факт/норма)».
-        private static string PayrollColumnMenuTitle(string header)
-        {
-            if (FieldIs(header, "Дни, дн.")) return "Дни (факт/норма)";
-            if (FieldIs(header, "Часы, ч.")) return "Часы (факт/норма)";
-            return header;
-        }
-
-        // Уникальные значения столбца для подменю «по значению».
-        // В столбцах «факт/норма» («18/21») берётся фактическая часть.
-        private List<decimal> PayrollNumericValues(string field)
-        {
-            List<decimal> values = new List<decimal>();
-            if (_payrollView == null) return values;
-
-            bool isNumeric = IsNumericPayrollColumn(field);
-            bool isPair = field.EndsWith("дн.") || field.EndsWith("ч.");
-            if (!isNumeric && !isPair) return values;
-
-            HashSet<decimal> seen = new HashSet<decimal>();
-            foreach (DataRowView view in _payrollView)
-            {
-                object raw = GetCell(view.Row, field);
-                if (raw == null || raw == DBNull.Value) continue;
-
-                string text = raw.ToString().Trim();
-                int slash = text.IndexOf('/');
-                if (isPair && slash > 0) text = text.Substring(0, slash);
-                if (text.Length == 0) continue;
-
-                decimal number;
-                if (!decimal.TryParse(text.Replace(',', '.'), NumberStyles.Any,
-                        CultureInfo.InvariantCulture, out number)) continue;
-
-                if (seen.Add(number) && values.Count < 30) values.Add(number);
-            }
-
-            values.Sort();
-            return values;
-        }
-
-        // Выражение «равно значению» для столбца
-        private static string BuildValueExpression(string field, decimal value)
-        {
-            string column = "[" + SafeColumnName(field).Replace("]", "\\]") + "]";
-            string number = value.ToString(CultureInfo.InvariantCulture);
-            // Столбцы «дн.» и «ч.» хранят строку «факт/норма»: ищем по началу,
-            // иначе равенство никогда не совпадёт («18» против «18/21»).
-            if (field.EndsWith("дн.") || field.EndsWith("ч."))
-                return string.Format("{0} LIKE '{1}/%'", column, number);
-            return string.Format("{0} = {1}", column, number);
-        }
-
-        // Название условия для подписи на кнопке.
-        // Для быстрых условий хранится готовое название, для фильтра
-        // по значению — «Колонка = значение».
-        private string FilterCaption()
-        {
-            return _payrollFilterColumn.Length == 0 ? string.Empty : _payrollFilterCaption;
-        }
-
-        // Снимает фильтр по столбцу. Вызывается при перезагрузке раздела
-        // и по пункту «Показать всех» в меню фильтра. Ссылку на кнопку
-        // не трогаем: подпись на ней обновляет ApplyPayrollColumnFilter.
-        private void ClearPayrollColumnFilter()
-        {
-            _payrollFilterColumn = string.Empty;
-            _payrollFilterOp = string.Empty;
-            _payrollFilterCaption = string.Empty;
-        }
-
-        // Применяет фильтр по колонке, сохраняя поиск по ФИО
-        private void ApplyPayrollColumnFilter()
         {
             if (_payrollView == null) return;
 
-            // После смены этапа набор столбцов другой: фильтр по исчезнувшему
-            // столбцу снимаем, иначе DataView не примет условие.
-            if (_payrollFilterColumn.Length > 0 && FindColumn(_payrollResult, _payrollFilterColumn) == null)
-            {
-                _payrollFilterColumn = string.Empty;
-                _payrollFilterOp = string.Empty;
-                _payrollFilterCaption = string.Empty;
-            }
-
-            string search = txtSearch.Text.Trim();
-            List<string> parts = new List<string>();
-
-            if (search.Length > 0)
-                parts.Add(string.Format("[ФИО] LIKE '%{0}%'", search.Replace("'", "''")));
-
-            if (_payrollFilterColumn.Length > 0 && _payrollFilterOp.Length > 0)
-                parts.Add(_payrollFilterOp);
-
-            try
-            {
-                _payrollView.RowFilter = string.Join(" AND ", parts);
-            }
-            catch (Exception)
-            {
-                // Некорректное значение — фильтр не применяем, таблица остаётся полной
-                _payrollView.RowFilter = parts.Count > 0 ? parts[0] : string.Empty;
-                _payrollFilterColumn = string.Empty;
-                _payrollFilterOp = string.Empty;
-                _payrollFilterCaption = string.Empty;
-            }
-
-            // Подпись на кнопке: видно, что таблица отфильтрована
-            if (_payrollFilterButton != null)
-            {
-                string caption = FilterCaption();
-                _payrollFilterButton.Content = caption.Length == 0
-                    ? Localization.T("payroll.filter")
-                    : string.Format("{0} · {1}", Localization.T("payroll.filter"), caption);
-                _payrollFilterButton.Style = (Style)Application.Current.Resources[
-                    _payrollFilterColumn.Length > 0 ? "PrimaryButton" : "OutlineButton"];
-            }
+            string query = txtSearch.Text.Trim();
+            if (string.IsNullOrEmpty(query)) _payrollView.RowFilter = string.Empty;
+            else _payrollView.RowFilter = string.Format("[ФИО] LIKE '%{0}%'", query.Replace("'", "''"));
 
             UpdatePayrollFooter();
-        }
-
-        private bool IsNumericPayrollColumn(string field)
-        {
-            DataColumn column = FindColumn(_payrollResult, field);
-            if (column == null) return false;
-            return column.DataType == typeof(decimal) || column.DataType == typeof(int) ||
-                   column.DataType == typeof(double);
-        }
-
-        // Поле столбца по его подписи: подпись локализована, а фильтр
-        // работает с именем колонки таблицы.
-        private string ColumnField(DataGridColumn column)
-        {
-            DataGridTextColumn textColumn = column as DataGridTextColumn;
-            if (textColumn == null) return string.Empty;
-
-            System.Windows.Data.Binding binding = textColumn.Binding as System.Windows.Data.Binding;
-            if (binding == null) return string.Empty;
-
-            string path = binding.Path.Path;
-            if (string.IsNullOrEmpty(path)) return string.Empty;
-            return path.Trim('[', ']').Replace("\\]", "]");
-        }
-
-        private string ColumnTitle(string field)
-        {
-            if (_payrollGrid == null) return field;
-            foreach (DataGridColumn column in _payrollGrid.Columns)
-                if (ColumnField(column) == field)
-                    return column.Header == null ? field : column.Header.ToString();
-            return field;
-        }
-
-        // Имя столбца в таблице очищено от запятых («К выплате руб.»), поэтому
-        // сравниваем поля в одном виде — через SafeColumnName.
-        private static bool FieldIs(string field, string label)
-        {
-            return string.Equals(SafeColumnName(field), SafeColumnName(label),
-                StringComparison.OrdinalIgnoreCase);
-        }
-
-        // Готовые фильтры для столбцов, где число мало о чём говорит
-        private static List<PayrollQuickFilter> PayrollQuickFilters(string field)
-        {
-            List<PayrollQuickFilter> list = new List<PayrollQuickFilter>();
-
-            if (FieldIs(field, "Ставка"))
-            {
-                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterFullRate"), "[Ставка] = 1"));
-                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterPartRate"), "[Ставка] < 1"));
-            }
-
-            if (FieldIs(field, "Б / О, дн."))
-                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterSick"),
-                    "[" + SafeColumnName(field).Replace("]", "\\]") + "] <> '—'"));
-
-            if (FieldIs(field, "К выплате, руб.") || FieldIs(field, "Аванс (1-я пол.), руб."))
-            {
-                string column = "[" + SafeColumnName(field).Replace("]", "\\]") + "]";
-                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterPositive"),
-                    string.Format("{0} > 0", column)));
-                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterZero"),
-                    string.Format("{0} = 0", column)));
-            }
-
-            if (FieldIs(field, "НДФЛ, руб.") || FieldIs(field, "ФСЗН, руб.") ||
-                FieldIs(field, "Профс., руб.") || FieldIs(field, "Вычет, руб."))
-            {
-                string column = "[" + SafeColumnName(field).Replace("]", "\\]") + "]";
-                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterPositive"),
-                    string.Format("{0} > 0", column)));
-            }
-
-            return list;
-        }
-
-        // Готовый фильтр: подпись + выражение для RowFilter
-        private class PayrollQuickFilter
-        {
-            public readonly string Title;
-            public readonly string Expression;
-
-            public PayrollQuickFilter(string title, string expression)
-            {
-                Title = title;
-                Expression = expression;
-            }
         }
 
         private void UpdatePayrollFooter()
@@ -2695,11 +2509,6 @@ namespace PayrollClient.Views
             }
 
             int count = _payrollView.Count;
-            // Фильтр скрыл часть строк — говорим об этом прямо в итогах,
-            // иначе «Сотрудников: 3» при двадцати в таблице выглядит ошибкой.
-            string filtered = _payrollFilterColumn.Length > 0
-                ? string.Format(Localization.T("payroll.filterCount"), count, _payrollResult.Rows.Count)
-                : string.Empty;
 
             if (_payrollHalf == 1)
             {
@@ -2707,10 +2516,8 @@ namespace PayrollClient.Views
                 foreach (DataRow row in _payrollResult.Rows)
                     advance += ParseNumber(GetCell(row, "Аванс (1-я пол.), руб."));
 
-                string totalsAdvance = string.Format(Localization.T("payroll.totalsAdvance"),
+                lblFooter.Text = string.Format(Localization.T("payroll.totalsAdvance"),
                     count, advance.ToString("N2"));
-                if (filtered.Length > 0) totalsAdvance += "  |  " + filtered;
-                lblFooter.Text = totalsAdvance;
             }
             else
             {
@@ -2731,33 +2538,10 @@ namespace PayrollClient.Views
                     net += ParseNumber(GetCell(row, "К выплате, руб."));
                 }
 
-                string totals = string.Format(Localization.T("payroll.totalsFull"),
+                lblFooter.Text = string.Format(Localization.T("payroll.totalsFull"),
                     count, gross.ToString("N2"), tax.ToString("N2"),
                     first.ToString("N2"), second.ToString("N2"), net.ToString("N2"));
-
-                // При фильтре по столбцу дописываем сумму именно по нему:
-                // так видно не только «сколько человек», но и «на какую сумму».
-                if (filtered.Length > 0) totals += "  |  " + filtered;
-                string extra = FilteredColumnTotal();
-                if (extra.Length > 0) totals += "  |  " + extra;
-
-                lblFooter.Text = totals;
             }
-        }
-
-        // Итог по столбцу, выбранному в фильтре. Для текстовых столбцов
-        // (кафедра, этап) суммы нет — возвращается пустая строка.
-        private string FilteredColumnTotal()
-        {
-            if (_payrollFilterColumn.Length == 0 || _payrollView == null) return string.Empty;
-            if (!IsNumericPayrollColumn(_payrollFilterColumn)) return string.Empty;
-
-            decimal sum = 0m;
-            foreach (DataRowView view in _payrollView)
-                sum += ParseNumber(GetCell(view.Row, _payrollFilterColumn));
-
-            return string.Format(Localization.T("payroll.filterTotal"),
-                ColumnTitle(_payrollFilterColumn), sum.ToString("N2"));
         }
 
         private void OnSavePayroll(object sender, RoutedEventArgs e)
@@ -2829,10 +2613,16 @@ namespace PayrollClient.Views
 
             try
             {
-                // На лист выводим «красивые» подписи колонок — с запятыми и единицами
-                string[] headers = _payrollResult.Columns.Cast<DataColumn>()
-                    .Select(c => OriginalColumnName(c.ColumnName)).ToArray();
-                ExcelTimesheetService.ExportPayrollTable(_payrollResult, dialog.FileName, headers,
+                // На лист выводим «красивые» подписи колонок — с запятыми и единицами.
+                // Служебные ключи сортировки в файл не попадают.
+                List<DataColumn> visible = _payrollResult.Columns.Cast<DataColumn>()
+                    .Where(c => c.ColumnName != SortFactDaysColumn &&
+                                c.ColumnName != SortFactHoursColumn).ToList();
+                string[] headers = visible.Select(c => OriginalColumnName(c.ColumnName)).ToArray();
+                DataTable export = _payrollResult.Copy();
+                foreach (string service in new[] { SortFactDaysColumn, SortFactHoursColumn })
+                    if (export.Columns.Contains(service)) export.Columns.Remove(service);
+                ExcelTimesheetService.ExportPayrollTable(export, dialog.FileName, headers,
                     _selectedMonth, _selectedYear);
                 MessageBox.Show(Localization.T("payroll.exported"), Localization.T("common.done"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
@@ -2912,6 +2702,7 @@ namespace PayrollClient.Views
             };
             _usersGrid = grid;
             EnableWheelScroll(grid);
+            EnableSortByHeader(grid);
             grid.Columns.Clear();
             AddColumn(grid, "Логин", 1.4);
             AddColumn(grid, "Роль", 1.4, useTerm: true);
