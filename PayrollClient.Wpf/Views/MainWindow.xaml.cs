@@ -42,6 +42,23 @@ namespace PayrollClient.Views
 
         // Данные графиков — нужны для печати (на лист строятся копии)
         private List<BarItem> _deptChartData;
+        // Полный список кафедр за месяц: из него строится список выбора и
+        // он же нужен, чтобы вернуться к «всем кафедрам».
+        private List<BarItem> _deptChartAll;
+        private DepartmentBarChart _deptChart;
+
+        // Кафедра, выбранная на первом графике. Пустая строка — все кафедры.
+        // Выбор ограничивает и график часов: в списке сотрудников остаются
+        // только люди этой кафедры.
+        private string _deptFilter = string.Empty;
+
+        // К какой кафедре относился текущий список выбранных сотрудников.
+        // Нужно, чтобы при смене кафедры сбросить выбор, а при простой
+        // перерисовке — сохранить.
+        private string _hoursDeptApplied = string.Empty;
+
+        // Кнопка «Кафедра» в шапке первого графика
+        private Button _deptButton;
         private List<SliceItem> _structureData;
         private double[] _trendNet;
         private double[] _trendGross;
@@ -519,7 +536,8 @@ namespace PayrollClient.Views
 
             _hoursChart = hoursChart;
 
-            Border card1 = CreateChartCard(Localization.T("chart.title1"), deptChart);
+            Border card1 = CreateChartCard(Localization.T("chart.title1"), deptChart,
+                                           showEmployeePicker: false, showDepartmentPicker: true);
             Border card2 = CreateChartCard(Localization.T("chart.title2"), structureChart);
             Border card3 = CreateChartCard(Localization.T("chart.title3"), trendChart);
             Border card4 = CreateChartCard(Localization.T("chart.title4"), hoursChart,
@@ -745,9 +763,12 @@ namespace PayrollClient.Views
             if (kind == 4)
             {
                 HoursChart copy = new HoursChart();
+                // На лист попадает то же, что видно на экране: с учётом
+                // выбранной кафедры и выбранных сотрудников.
                 IEnumerable<BarItem> items = _hoursFilter.Count == 0
-                    ? _hoursData
-                    : _hoursData.Where(i => _hoursFilter.Any(n => string.Equals(n, i.Label, StringComparison.OrdinalIgnoreCase)));
+                    ? HoursSource()
+                    : HoursSource().Where(i => _hoursFilter.Any(n =>
+                        string.Equals(n, i.Label, StringComparison.OrdinalIgnoreCase)));
                 if (items != null && items.Any()) copy.SetData(items);
                 return copy;
             }
@@ -812,7 +833,8 @@ namespace PayrollClient.Views
             host.Children.Add(card);
         }
 
-        // Выбор сотрудников для графика отработки часов
+        // Выбор сотрудников для графика отработки часов.
+        // Если на первом графике выбрана кафедра, в списке только её сотрудники.
         private void OnPickChartEmployees(object sender, RoutedEventArgs e)
         {
             if (_hoursData == null || _hoursData.Count == 0)
@@ -822,7 +844,18 @@ namespace PayrollClient.Views
                 return;
             }
 
-            List<string> allNames = _hoursData.Select(i => i.Label).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+            List<string> allNames = HoursSource()
+                .Select(i => i.Label)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (allNames.Count == 0)
+            {
+                MessageBox.Show(Localization.T("chart.deptNoEmployees"), Localization.T("common.attention"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
 
             EmployeePickerWindow picker = new EmployeePickerWindow(allNames, _hoursFilter);
             picker.Owner = this;
@@ -839,28 +872,129 @@ namespace PayrollClient.Views
             ApplyHoursFilter();
         }
 
-        // Перерисовывает график часов с учётом выбранных сотрудников
+        // Перерисовывает график часов с учётом выбранной кафедры и сотрудников
         private void ApplyHoursFilter()
         {
             if (_hoursChart == null) return;
 
+            List<BarItem> source = HoursSource();
+
             if (_hoursFilter.Count == 0)
             {
-                _hoursChart.SetData(_hoursData);
+                if (source.Count == 0) _hoursChart.ShowEmpty(Localization.T("chart.emptyEmployees"));
+                else _hoursChart.SetData(source);
                 return;
             }
 
             HashSet<string> allowed = new HashSet<string>(_hoursFilter, StringComparer.OrdinalIgnoreCase);
-            List<BarItem> filtered = _hoursData.Where(i => allowed.Contains(i.Label)).ToList();
+            List<BarItem> filtered = source.Where(i => allowed.Contains(i.Label)).ToList();
 
             if (filtered.Count == 0) _hoursChart.ShowEmpty(Localization.T("chart.pickEmpty"));
             else _hoursChart.SetData(filtered);
         }
 
+        // Сотрудники для графика часов: если на первом графике выбрана
+        // кафедра — только люди этой кафедры.
+        private List<BarItem> HoursSource()
+        {
+            if (_deptFilter.Length == 0) return _hoursData;
+
+            return _hoursData
+                .Where(i => string.Equals(i.Group ?? string.Empty, _deptFilter, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        // Выбор кафедры для первого графика: меню со списком кафедр за месяц
+        private void OnPickChartDepartment(object sender, RoutedEventArgs e)
+        {
+            List<BarItem> departments = _deptChartAll ?? new List<BarItem>();
+            if (departments.Count == 0)
+            {
+                MessageBox.Show(Localization.T("chart.emptyMonth"), Localization.T("common.attention"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            ContextMenu menu = new ContextMenu();
+
+            MenuItem all = new MenuItem
+            {
+                Header = Localization.T("chart.deptAll"),
+                Padding = new Thickness(10, 4, 16, 4),
+                FontWeight = _deptFilter.Length == 0 ? FontWeights.SemiBold : FontWeights.Normal
+            };
+            all.Click += (s, ev) => SetDepartmentFilter(string.Empty);
+            menu.Items.Add(all);
+            menu.Items.Add(new Separator());
+
+            // Кафедры — от большей суммы к меньшей: так видно, где больше фонд
+            foreach (BarItem item in departments.OrderByDescending(d => d.Primary))
+            {
+                string label = item.Label;
+                MenuItem entry = new MenuItem
+                {
+                    Header = string.Format("{0}  —  {1} р.", label, item.Primary.ToString("N2")),
+                    Padding = new Thickness(10, 4, 16, 4),
+                    FontWeight = string.Equals(label, _deptFilter, StringComparison.OrdinalIgnoreCase)
+                        ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                entry.Click += (s, ev) => SetDepartmentFilter(label);
+                menu.Items.Add(entry);
+            }
+
+            Button button = sender as Button;
+            menu.PlacementTarget = (UIElement)button ?? (UIElement)_deptChart;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        // Применяет выбранную кафедру к обоим графикам
+        private void SetDepartmentFilter(string department)
+        {
+            string next = department ?? string.Empty;
+            if (string.Equals(next, _deptFilter, StringComparison.OrdinalIgnoreCase)) return;
+
+            _deptFilter = next;
+
+            // Сотрудники другой кафедры в графике часов больше не показываются
+            if (!string.Equals(_hoursDeptApplied, _deptFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                _hoursFilter.Clear();
+                _hoursDeptApplied = _deptFilter;
+            }
+
+            ApplyDepartmentFilter();
+            ApplyHoursFilter();
+        }
+
+        // Первый график: одна выбранная кафедра или все сразу
+        private void ApplyDepartmentFilter()
+        {
+            if (_deptChart == null) return;
+
+            List<BarItem> all = _deptChartAll ?? new List<BarItem>();
+            if (all.Count == 0) return;
+
+            List<BarItem> shown = _deptFilter.Length == 0
+                ? all
+                : all.Where(d => string.Equals(d.Label, _deptFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            _deptChartData = shown;
+            _deptChart.SetData(shown);
+
+            if (_deptButton != null)
+            {
+                _deptButton.Content = _deptFilter.Length == 0
+                    ? Localization.T("chart.deptPick")
+                    : string.Format("{0}: {1}", Localization.T("chart.deptPick"), _deptFilter);
+            }
+        }
+
         // Карточка графика: подпись сверху, сам график занимает всё оставшееся        // Карточка графика: подпись сверху, сам график занимает всё оставшееся
         // место. Высоту задаём явно — StackPanel не растягивает дочерние элементы,
         // из-за чего Canvas получал нулевую высоту и ничего не рисовал.
-        private Border CreateChartCard(string title, FrameworkElement chart, bool showEmployeePicker = false)
+        private Border CreateChartCard(string title, FrameworkElement chart, bool showEmployeePicker = false,
+                                       bool showDepartmentPicker = false)
         {
             Border card = new Border
             {
@@ -885,6 +1019,23 @@ namespace PayrollClient.Views
             };
             Grid.SetColumn(titleBlock, 0);
             header.Children.Add(titleBlock);
+
+            if (showDepartmentPicker)
+            {
+                _deptButton = new Button
+                {
+                    Content = Localization.T("chart.deptPick"),
+                    Style = (Style)Application.Current.Resources["GhostButton"],
+                    FontSize = 11,
+                    Height = 24,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = Localization.T("chart.deptPickHint")
+                };
+                _deptButton.Click += OnPickChartDepartment;
+                Grid.SetColumn(_deptButton, 1);
+                header.Children.Add(_deptButton);
+            }
 
             if (showEmployeePicker)
             {
@@ -998,8 +1149,16 @@ namespace PayrollClient.Views
                         departments.Add(new BarItem(name, net, gross));
                     }
                 }
-                _deptChartData = departments;
-                deptChart.SetData(departments);
+                _deptChartAll = departments;
+                _deptChart = deptChart;
+
+                // Выбранная ранее кафедра могла исчезнуть из расчёта — тогда
+                // возвращаемся к показу всех кафедр.
+                if (_deptFilter.Length > 0 &&
+                    !departments.Any(d => string.Equals(d.Label, _deptFilter, StringComparison.OrdinalIgnoreCase)))
+                    _deptFilter = string.Empty;
+
+                ApplyDepartmentFilter();
                 if (departments.Count == 0) deptChart.ShowEmpty(Localization.T("chart.emptyMonth"));
 
                 // График 2: структура фонда
@@ -1069,14 +1228,27 @@ namespace PayrollClient.Views
                         string name = row.Table.Columns.Contains("ФИО") && row["ФИО"] != DBNull.Value
                             ? row["ФИО"].ToString()
                             : string.Empty;
+                        // Аббревиатура кафедры сотрудника: по ней список в графике
+                        // часов ограничивается выбранной на первом графике кафедрой.
+                        string dept = row.Table.Columns.Contains("Кафедра") && row["Кафедра"] != DBNull.Value
+                            ? DepartmentAbbreviations.ShortLabel(UiNames.CleanDepartment(row["Кафедра"].ToString()))
+                            : string.Empty;
                         double fact = ReadDouble(row, "ЧасыФакт");
                         double norm = ReadDouble(row, "ЧасыНорма");
                         sumHours += (decimal)fact;
                         sumNorm += (decimal)norm;
-                        hours.Add(new BarItem(name, fact, norm));
+                        hours.Add(new BarItem(name, fact, norm) { Group = dept });
                     }
                 }
                 _hoursData = hours;
+
+                // Смена кафедры сбрасывает выбранных сотрудников: они могут
+                // быть из другой кафедры, и график стал бы пустым без причины.
+                if (_hoursDeptApplied != _deptFilter)
+                {
+                    _hoursFilter.Clear();
+                    _hoursDeptApplied = _deptFilter;
+                }
                 if (hours.Count == 0) hoursChart.ShowEmpty(Localization.T("chart.emptyEmployees"));
                 else ApplyHoursFilter();
 
@@ -2284,7 +2456,9 @@ namespace PayrollClient.Views
         // =====================================================================
         private void LoadPayroll()
         {
-            SetHeader(Localization.T("payroll.screen"), Localization.T("payroll.subtitle"));
+            // В подзаголовке — выбранный этап: иначе экраны «1-я половина»
+            // и «весь месяц» выглядят одинаково.
+            SetHeader(Localization.T("payroll.screen"), StageSubtitle());
             ResetToolbar(showSearch: true, showPeriod: true);
             actionBar.Children.Clear();
 
@@ -2368,6 +2542,15 @@ namespace PayrollClient.Views
             OnCalculatePayroll(null, null);
         }
 
+        // Подзаголовок экрана: «Листок за 1-ю половину месяца с учётом ...»
+        private string StageSubtitle()
+        {
+            string stage = _payrollHalf == 1
+                ? Localization.T("payroll.mode1")
+                : Localization.T("payroll.modeAll");
+            return string.Format("{0}  •  {1}", stage, Localization.T("payroll.subtitle"));
+        }
+
         private string StageHintText()
         {
             return string.Format(Localization.T("payroll.periodHint2"),
@@ -2379,6 +2562,10 @@ namespace PayrollClient.Views
         private void RefreshStageHint()
         {
             if (_stageHint != null) _stageHint.Text = StageHintText();
+            // Заголовок тоже отражает этап: «Листок за 1-ю половину месяца»
+            // и «Листок за месяц» больше не выглядят одинаково.
+            lblPageSubtitle.Text = StageSubtitle();
+            lblPageSubtitle.Visibility = Visibility.Visible;
         }
 
         private RadioButton StageRadio(string text, int mode)
@@ -2607,7 +2794,8 @@ namespace PayrollClient.Views
             {
                 Title = Localization.T("payroll.export"),
                 Filter = "Excel (*.xlsx)|*.xlsx",
-                FileName = string.Format("Расчёт_{0}_{1}.xlsx", MonthName(_selectedMonth), _selectedYear)
+                FileName = string.Format("Расчёт_{0}_{1}_{2}.xlsx", MonthName(_selectedMonth), _selectedYear,
+                    _payrollHalf == 1 ? "1-я половина" : "месяц")
             };
             if (dialog.ShowDialog() != true) return;
 
