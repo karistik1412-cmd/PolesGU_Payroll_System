@@ -319,6 +319,7 @@ namespace PayrollClient.Views
             // Фильтр таблицы живёт до перезагрузки раздела: после неё
             // действовал бы уже на другом наборе строк.
             ClearPayrollColumnFilter();
+            _payrollFilterButton = null;   // кнопка создаётся заново
 
             // Порядок на всех экранах одинаковый: сначала поиск, затем дата.
             // Если поиска нет (например, «Главная»), строка начинается с даты.
@@ -2410,11 +2411,12 @@ namespace PayrollClient.Views
                     FontWeight = field == _payrollFilterColumn ? FontWeights.SemiBold : FontWeights.Normal
                 };
                 columnItem.Items.Add(BuildConditionMenu(field));
-                if (field == _payrollFilterColumn) columnItem.IsExpanded = true;
                 menu.Items.Add(columnItem);
             }
 
-            menu.PlacementTarget = _payrollFilterButton;
+            menu.PlacementTarget = _payrollFilterButton != null
+                ? (UIElement)_payrollFilterButton
+                : (UIElement)_payrollGrid;
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             menu.IsOpen = true;
         }
@@ -2536,13 +2538,13 @@ namespace PayrollClient.Views
         }
 
         // Снимает фильтр по столбцу. Вызывается при перезагрузке раздела
-        // и по пункту «Показать всех» в меню фильтра.
+        // и по пункту «Показать всех» в меню фильтра. Ссылку на кнопку
+        // не трогаем: подпись на ней обновляет ApplyPayrollColumnFilter.
         private void ClearPayrollColumnFilter()
         {
             _payrollFilterColumn = string.Empty;
             _payrollFilterOp = string.Empty;
             _payrollFilterCaption = string.Empty;
-            _payrollFilterButton = null;
         }
 
         // Применяет фильтр по колонке, сохраняя поиск по ФИО
