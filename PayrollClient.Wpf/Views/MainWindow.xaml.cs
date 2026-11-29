@@ -1774,7 +1774,7 @@ namespace PayrollClient.Views
             actionBar.Children.Add(btnRefresh);
 
             // --- Таблица ---
-            pageHost.Children.Clear();
+            PrepareTableHost(hasHeader: false);
 
             Border card = new Border
             {
@@ -1798,7 +1798,7 @@ namespace PayrollClient.Views
             // относятся к предыдущей выбранной строке.
             grid.PreviewMouseRightButtonDown += OnGridRightButtonDown;
             card.Child = grid;
-            pageHost.Children.Add(card);
+            PlaceTableCard(card);
 
             try
             {
@@ -2055,6 +2055,30 @@ namespace PayrollClient.Views
         // Колесо мыши над таблицей прокручивает строки.
         // Обработчик ставится один раз на загруженную таблицу: раньше он
         // подписывался повторно, и прокрутка «дёргалась».
+        // Экран с таблицей во всю высоту.
+        //
+        // pageHost — это Grid с одной строкой, и её высота равна высоте
+        // содержимого. Таблица внутри такой строки растягивалась по всем своим
+        // строкам и не получала полосы прокрутки: колесо мыши и ползунок не
+        // работали, хотя на «Расчёте зарплаты» (там строка задана как «*»)
+        // всё листалось. Поэтому табличным экранам задаём явные строки:
+        // верхняя часть по содержимому, таблица — на всё оставшееся место.
+        private void PrepareTableHost(bool hasHeader)
+        {
+            pageHost.Children.Clear();
+            pageHost.RowDefinitions.Clear();
+            if (hasHeader)
+                pageHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            pageHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        }
+
+        // Карточка с таблицей: занимает последнюю строку pageHost
+        private void PlaceTableCard(Border card)
+        {
+            Grid.SetRow(card, Math.Max(0, pageHost.RowDefinitions.Count - 1));
+            pageHost.Children.Add(card);
+        }
+
         private static void EnableWheelScroll(DataGrid grid)
         {
             if (grid == null) return;
@@ -2210,18 +2234,32 @@ namespace PayrollClient.Views
             e.Handled = true;
         }
 
+        // Полоса прокрутки самой таблицы. Ищем именно прокручиваемый: первым
+        // в дереве может попасться ScrollViewer заголовка столбцов — у него
+        // ScrollableHeight всегда 0, и колесо мыши переставало работать.
         private static ScrollViewer FindScrollViewer(DependencyObject root)
         {
             if (root == null) return null;
 
             ScrollViewer direct = root as ScrollViewer;
-            if (direct != null) return direct;
+            if (direct != null)
+            {
+                if (direct.ScrollableHeight > 0 || direct.ScrollableWidth > 0) return direct;
+                ScrollViewer inner = FindScrollViewerInChildren(direct);
+                return inner ?? direct;
+            }
 
+            return FindScrollViewerInChildren(root);
+        }
+
+        private static ScrollViewer FindScrollViewerInChildren(DependencyObject root)
+        {
             int count = VisualTreeHelper.GetChildrenCount(root);
             for (int i = 0; i < count; i++)
             {
                 ScrollViewer found = FindScrollViewer(VisualTreeHelper.GetChild(root, i));
-                if (found != null) return found;
+                if (found != null && (found.ScrollableHeight > 0 || found.ScrollableWidth > 0))
+                    return found;
             }
             return null;
         }
@@ -2487,7 +2525,7 @@ namespace PayrollClient.Views
             AddAction(Localization.T("common.refresh"), "OutlineButton", (s, e) => LoadTimesheet());
             ButtonMetrics.AutoSize(new[] { btnImport, btnSave });
 
-            pageHost.Children.Clear();
+            PrepareTableHost(hasHeader: false);
 
             Border card = new Border
             {
@@ -2510,7 +2548,7 @@ namespace PayrollClient.Views
             grid.ContextMenu = BuildTimesheetContextMenu();
             grid.CellEditEnding += (s, e) => ScheduleTimesheetRecalc();
             card.Child = grid;
-            pageHost.Children.Add(card);
+            PlaceTableCard(card);
 
             try
             {
@@ -2813,10 +2851,7 @@ namespace PayrollClient.Views
             AddAction(Localization.T("payroll.payslip"), "OutlineButton", OnPayslipPayroll);
             AddAction(Localization.T("common.refresh"), "OutlineButton", (s, e) => LoadPayroll());
 
-            pageHost.Children.Clear();
-            pageHost.RowDefinitions.Clear();
-            pageHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            pageHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            PrepareTableHost(hasHeader: true);
 
             // --- Выбор этапа выплаты ---
             Border stageCard = new Border
@@ -2876,8 +2911,7 @@ namespace PayrollClient.Views
             BuildPayrollColumns(grid);
             grid.ContextMenu = BuildPayrollContextMenu();
             card.Child = grid;
-            Grid.SetRow(card, 1);
-            pageHost.Children.Add(card);
+            PlaceTableCard(card);
 
             // Расчёт выполняется сразу при входе в раздел и при любой смене
             // периода или этапа: таблица никогда не остаётся пустой, а данные
@@ -3235,7 +3269,7 @@ namespace PayrollClient.Views
             AddAction(Localization.T("users.delete"), "DangerButton", OnDeleteUser);
             AddAction(Localization.T("common.refresh"), "OutlineButton", (s, e) => LoadUsers());
 
-            pageHost.Children.Clear();
+            PrepareTableHost(hasHeader: false);
 
             Border card = new Border
             {
@@ -3256,7 +3290,7 @@ namespace PayrollClient.Views
             grid.ContextMenu = BuildUsersContextMenu();
             grid.SelectionChanged += (s, e) => UpdateUsersFooter();
             card.Child = grid;
-            pageHost.Children.Add(card);
+            PlaceTableCard(card);
 
             try
             {
