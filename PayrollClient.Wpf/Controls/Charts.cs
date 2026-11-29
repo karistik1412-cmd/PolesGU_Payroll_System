@@ -263,6 +263,36 @@ namespace PayrollClient.Controls
             _canvas.Visibility = Visibility.Collapsed;
         }
 
+        // Подпись на сегменте кольца. Цвет текста подбирается по заливке:
+        // палитра графика идёт от тёмно-зелёного до почти белого, и белый
+        // текст на светлом сегменте было не прочитать.
+        private void AddSliceLabel(string text, double x, double y, Brush fill)
+        {
+            TextBlock label = new TextBlock
+            {
+                Text = text,
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ContrastText(fill),
+                TextAlignment = TextAlignment.Center
+            };
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(label, x - label.DesiredSize.Width / 2);
+            Canvas.SetTop(label, y - label.DesiredSize.Height / 2);
+            _canvas.Children.Add(label);
+        }
+
+        // Тёмный текст на светлой заливке, белый — на тёмной
+        private static Brush ContrastText(Brush fill)
+        {
+            SolidColorBrush solid = fill as SolidColorBrush;
+            if (solid == null) return Brushes.White;
+
+            Color c = solid.Color;
+            double luminance = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+            return luminance > 0.6 ? Brushes.Black : Brushes.White;
+        }
+
         private void Redraw()
         {
             _canvas.Children.Clear();
@@ -299,31 +329,14 @@ namespace PayrollClient.Controls
                 {
                     double middle = (angle + sweep / 2) * Math.PI / 180.0;
                     double radius = inner + thickness / 2;
-                    AddSliceLabel(slice.Label, cx + Math.Cos(middle) * radius, cy + Math.Sin(middle) * radius);
+                    AddSliceLabel(slice.Label, cx + Math.Cos(middle) * radius,
+                                  cy + Math.Sin(middle) * radius, slice.Fill);
                 }
 
                 angle += sweep;
             }
 
-            // Подпись на сегменте кольца: белый текст с обводкой, чтобы читался
-        // и на светлой, и на тёмной заливке.
-        private void AddSliceLabel(string text, double x, double y)
-        {
-            TextBlock label = new TextBlock
-            {
-                Text = text,
-                FontSize = 9.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
-                TextAlignment = TextAlignment.Center
-            };
-            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Canvas.SetLeft(label, x - label.DesiredSize.Width / 2);
-            Canvas.SetTop(label, y - label.DesiredSize.Height / 2);
-            _canvas.Children.Add(label);
-        }
-
-        // Подпись в центре кольца: общая сумма
+            // Подпись в центре кольца: общая сумма
             TextBlock center = new TextBlock
             {
                 Text = FormatShort(_total),
@@ -609,7 +622,10 @@ namespace PayrollClient.Controls
                 IsClosed = true
             };
             foreach (Point p in netPoints) areaFigure.Segments.Add(new LineSegment(p, true));
-            areaFigure.Segments.Add(new LineSegment(new Point(netPoints[11].X, top + plotH), true));
+            // Правый край заливки — последняя показанная точка: при скрытии
+            // пустых месяцев точек меньше двенадцати.
+            areaFigure.Segments.Add(new LineSegment(
+                new Point(netPoints[netPoints.Count - 1].X, top + plotH), true));
             areaGeometry.Figures.Add(areaFigure);
 
             Path area = new Path
