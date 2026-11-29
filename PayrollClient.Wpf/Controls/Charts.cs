@@ -587,7 +587,7 @@ namespace PayrollClient.Controls
                 if (_onlyFilled && !filled) continue;
                 shown.Add(i);
             }
-            if (shown.Count == 0) shown.Add(_currentMonth - 1);
+            if (shown.Count == 0) shown.Add(Math.Min(11, Math.Max(0, _currentMonth - 1)));
 
             double slot = plotW / Math.Max(1, shown.Count);
             for (int k = 0; k < shown.Count; k++)
@@ -646,10 +646,13 @@ namespace PayrollClient.Controls
             HashSet<int> labelledSet = new HashSet<int>(labelled);
             double previousLabelRight = double.NegativeInfinity;
 
-            foreach (int month in shown)
+            // shown хранит индексы массива (0..11), а _labels — номера месяцев
+            // (1..12). Раньше индекс подставлялся вместо номера, и подпись с
+            // суммой за ноябрь съезжала на декабрь.
+            foreach (int index in shown)
             {
-                int index = shown.IndexOf(month);
-                Point point = netPoints[index];
+                int month = index + 1;
+                Point point = netPoints[shown.IndexOf(index)];
                 bool isCurrent = month == _currentMonth;
 
                 // Маркер ставим на текущий месяц и на все подписанные
