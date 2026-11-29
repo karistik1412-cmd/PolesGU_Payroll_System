@@ -2234,18 +2234,32 @@ namespace PayrollClient.Views
             e.Handled = true;
         }
 
+        // Полоса прокрутки самой таблицы. Ищем именно прокручиваемый: первым
+        // в дереве может попасться ScrollViewer заголовка столбцов — у него
+        // ScrollableHeight всегда 0, и колесо мыши переставало работать.
         private static ScrollViewer FindScrollViewer(DependencyObject root)
         {
             if (root == null) return null;
 
             ScrollViewer direct = root as ScrollViewer;
-            if (direct != null) return direct;
+            if (direct != null)
+            {
+                if (direct.ScrollableHeight > 0 || direct.ScrollableWidth > 0) return direct;
+                ScrollViewer inner = FindScrollViewerInChildren(direct);
+                return inner ?? direct;
+            }
 
+            return FindScrollViewerInChildren(root);
+        }
+
+        private static ScrollViewer FindScrollViewerInChildren(DependencyObject root)
+        {
             int count = VisualTreeHelper.GetChildrenCount(root);
             for (int i = 0; i < count; i++)
             {
                 ScrollViewer found = FindScrollViewer(VisualTreeHelper.GetChild(root, i));
-                if (found != null) return found;
+                if (found != null && (found.ScrollableHeight > 0 || found.ScrollableWidth > 0))
+                    return found;
             }
             return null;
         }
