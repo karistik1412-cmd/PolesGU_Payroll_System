@@ -19,6 +19,10 @@ namespace PayrollClient.Controls
         public double Primary { get; set; }
         public double Secondary { get; set; }
 
+        // Дополнительная группа (для графика часов — кафедра сотрудника).
+        // На подписи не влияет, используется только для отбора данных.
+        public string Group { get; set; }
+
         public BarItem() { }
 
         public BarItem(string label, double primary, double secondary = 0)

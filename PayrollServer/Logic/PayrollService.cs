@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
@@ -576,6 +576,9 @@ namespace PayrollServer.Logic
             };
 
             data.EmployeeHours.Columns.Add("ФИО", typeof(string));
+            // Кафедра нужна графику отработки часов: по ней ограничивается
+            // список сотрудников, если на первом графике выбрана кафедра.
+            data.EmployeeHours.Columns.Add("Кафедра", typeof(string));
             data.EmployeeHours.Columns.Add("Ставка", typeof(decimal));
             data.EmployeeHours.Columns.Add("ЧасыФакт", typeof(decimal));
             data.EmployeeHours.Columns.Add("ЧасыНорма", typeof(decimal));
@@ -686,20 +689,24 @@ namespace PayrollServer.Logic
 
                 string hoursSql = hasHours
                     ? $@"
-                        SELECT e.FullName, ISNULL(p.Category, 1) AS Category, ISNULL(e.Rate, 1.0) AS Rate,
+                        SELECT e.FullName, ISNULL(d.DepartmentName, N'') AS DepartmentName,
+                               ISNULL(p.Category, 1) AS Category, ISNULL(e.Rate, 1.0) AS Rate,
                                t.TimesheetID, t.[{daysCol}] AS FactDays, t.NormDays,
                                t.HoursWorked, t.NormHours
                         FROM Employees e
                         JOIN Positions p ON e.PositionID = p.PositionID
+                        LEFT JOIN Departments d ON e.DepartmentID = d.DepartmentID
                         LEFT JOIN Timesheets t ON e.EmployeeID = t.EmployeeID AND t.[Month] = @m AND t.[Year] = @y
                         ORDER BY e.FullName, e.Rate DESC"
                     : $@"
-                        SELECT e.FullName, ISNULL(p.Category, 1) AS Category, ISNULL(e.Rate, 1.0) AS Rate,
+                        SELECT e.FullName, ISNULL(d.DepartmentName, N'') AS DepartmentName,
+                               ISNULL(p.Category, 1) AS Category, ISNULL(e.Rate, 1.0) AS Rate,
                                t.TimesheetID, t.[{daysCol}] AS FactDays, t.NormDays,
                                CAST(NULL AS DECIMAL(6, 2)) AS HoursWorked,
                                CAST(NULL AS DECIMAL(6, 2)) AS NormHours
                         FROM Employees e
                         JOIN Positions p ON e.PositionID = p.PositionID
+                        LEFT JOIN Departments d ON e.DepartmentID = d.DepartmentID
                         LEFT JOIN Timesheets t ON e.EmployeeID = t.EmployeeID AND t.[Month] = @m AND t.[Year] = @y
                         ORDER BY e.FullName, e.Rate DESC";
 
@@ -715,6 +722,9 @@ namespace PayrollServer.Logic
                         {
                             string fullName = reader["FullName"].ToString().Trim();
                             string key = EmployeeService.NormalizePersonName(fullName);
+                            string departmentName = reader["DepartmentName"] == DBNull.Value
+                                ? string.Empty
+                                : reader["DepartmentName"].ToString().Trim();
                             int cat = Convert.ToInt32(reader["Category"]);
                             decimal rate = Convert.ToDecimal(reader["Rate"]);
                             if (rate <= 0m) rate = 1.0m;
@@ -743,7 +753,8 @@ namespace PayrollServer.Logic
                             }
                             else
                             {
-                                DataRow newRow = data.EmployeeHours.Rows.Add(fullName, rate, factHours, normHours);
+                                DataRow newRow = data.EmployeeHours.Rows.Add(
+                                    fullName, departmentName, rate, factHours, normHours);
                                 hoursByPerson[key] = newRow;
                             }
                         }
