@@ -32,6 +32,12 @@ namespace PayrollClient.Views
             Background = (System.Windows.Media.Brush)Application.Current.Resources["CardBg"];
             FontFamily = (System.Windows.Media.FontFamily)Application.Current.Resources["AppFont"];
             UseLayoutRounding = true;
+            // Диалог модальный, поэтому закрыть его можно только кнопками:
+            // «Отмена» и «Применить». Крестик в заголовке оставлял бы выбор
+            // неопределённым.
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
 
             HashSet<string> chosen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (selected != null)
