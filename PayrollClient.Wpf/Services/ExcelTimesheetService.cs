@@ -5,6 +5,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using ClosedXML.Excel;
+using PayrollClient.Services;
+using Localization = PayrollClient.Services.Localization; // снимает конфликт с System.Windows.Localization
 
 namespace PayrollClient.Services
 {
@@ -858,18 +860,19 @@ namespace PayrollClient.Services
 
             using (XLWorkbook workbook = new XLWorkbook())
             {
-                IXLWorksheet sheet = workbook.Worksheets.Add("Расчёт");
+                IXLWorksheet sheet = workbook.Worksheets.Add(Localization.T("xls.sheetPayroll"));
 
                 // Заголовок листа: название и период (если период передан в таблице)
-                sheet.Cell(1, 1).Value = string.Format("Расчёт заработной платы за {0} {1} г.",
-                    MonthNames[month - 1].ToLower(), year);
+                sheet.Cell(1, 1).Value = string.Format(Localization.T("xls.payrollTitle"),
+                    MonthName(month), year);
                 sheet.Range(1, 1, 1, Math.Max(1, table.Columns.Count)).Merge();
                 SetFont(sheet.Cell(1, 1).Style, 15, true);
                 sheet.Cell(1, 1).Style.Font.FontColor = XLColor.FromHtml(InkColor);
                 sheet.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
                 sheet.Row(1).Height = 26;
 
-                sheet.Cell(2, 1).Value = "Сформирован: " + DateTime.Now.ToString("dd.MM.yyyy HH:mm");
+                sheet.Cell(2, 1).Value = string.Format(Localization.T("xls.formedAt"),
+                    DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
                 sheet.Range(2, 1, 2, Math.Max(1, table.Columns.Count)).Merge();
                 SetFont(sheet.Cell(2, 1).Style, 9.5);
                 sheet.Cell(2, 1).Style.Font.FontColor = XLColor.FromHtml("#5B6770");
@@ -946,13 +949,16 @@ namespace PayrollClient.Services
                 if (table.Rows.Count > 0)
                 {
                     DrawTotalRow(sheet, lastRow + 1, 1, lastColumn);
-                    sheet.Cell(lastRow + 1, 1).Value = "Итого";
+                    sheet.Cell(lastRow + 1, 1).Value = Localization.T("xls.total");
 
                     for (int c = 0; c < table.Columns.Count; c++)
                     {
                         if (!numeric[c]) continue;
 
-                        string name = header(c);
+                        // Признак «суммируемый» берётся из исходного имени колонки,
+                        // а не из подписи: подпись переводится на язык интерфейса,
+                        // и поиск слова «руб» в ней перестал бы работать.
+                        string name = table.Columns[c].ColumnName;
                         bool summable = name.IndexOf("руб", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                         name.IndexOf("дн", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                         name.IndexOf("ч.", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -1056,22 +1062,22 @@ namespace PayrollClient.Services
 
             using (XLWorkbook workbook = new XLWorkbook())
             {
-                IXLWorksheet sheet = workbook.Worksheets.Add("Листок");
+                IXLWorksheet sheet = workbook.Worksheets.Add(Localization.T("xls.sheetPayslip"));
 
                 string fullName = Text(row, "ФИО");
-                string period = string.Format("{0} {1} г.", MonthNames[month - 1], year);
+                string period = string.Format("{0} {1}", MonthName(month), year);
 
                 // Название листка зависит от режима: «за 1-ю половину» / «за месяц»
                 string title = halfMode == 1
-                    ? string.Format("Расчётный листок за 1-ю половину {0} {1} г.", MonthNames[month - 1].ToLower(), year)
-                    : string.Format("Расчётный листок за {0} {1} г.", MonthNames[month - 1].ToLower(), year);
+                    ? string.Format(Localization.T("xls.payslipTitleHalf"), MonthName(month), year)
+                    : string.Format(Localization.T("xls.payslipTitleMonth"), MonthName(month), year);
 
                 sheet.Cell(1, 1).Value = title;
                 sheet.Range(1, 1, 1, 8).Merge();
                 SetFont(sheet.Cell(1, 1).Style, 15, true);
                 sheet.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
-                sheet.Cell(2, 1).Value = string.Format("Сотрудник: {0}   •   Период: {1}   •   Сформирован: {2}",
+                sheet.Cell(2, 1).Value = string.Format(Localization.T("xls.payslipHeader"),
                     fullName, period, DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
                 sheet.Range(2, 1, 2, 8).Merge();
                 SetFont(sheet.Cell(2, 1).Style, 9.5);
@@ -1102,7 +1108,7 @@ namespace PayrollClient.Services
             int line = 4;
 
             // --- Начисления ---
-            sheet.Cell(line, firstColumn).Value = "НАЧИСЛЕНО";
+            sheet.Cell(line, firstColumn).Value = Localization.T("xls.accrued");
             sheet.Range(line, firstColumn, line, lastColumn).Merge();
             SetFont(sheet.Cell(line, firstColumn).Style, 11, true);
             sheet.Cell(line, firstColumn).Style.Fill.BackgroundColor = XLColor.FromHtml(SubHeaderFill);
@@ -1111,7 +1117,10 @@ namespace PayrollClient.Services
             line++;
 
             DrawHeaderRow(sheet, line, firstColumn,
-                "Вид начисления", "Дни", "Часы", "%", "Сумма, руб.", "Удержания", "Сумма, руб.");
+                Localization.T("xls.colAccrual"), Localization.T("xls.colDays"),
+                Localization.T("xls.colHours"), Localization.T("xls.colPercent"),
+                Localization.T("xls.colSum"), Localization.T("xls.colDeductions"),
+                Localization.T("xls.colSum"));
             int headerRow = line;
             int firstDataRow = line + 1;
             line++;
@@ -1126,23 +1135,23 @@ namespace PayrollClient.Services
                 new List<Tuple<string, string, string, string, decimal>>();
             decimal baseSalary = Number(row, "Оклад руб.");
             decimal bonus = Number(row, "Надбавка руб.");
-            if (baseSalary != 0) charges.Add(Tuple.Create("Оклад", Dec(days), Dec(hours), "100,0", baseSalary));
+            if (baseSalary != 0) charges.Add(Tuple.Create(Localization.T("xls.accrualSalary"), Dec(days), Dec(hours), "100,0", baseSalary));
             if (bonus != 0)
             {
                 string percent = baseSalary > 0 ? (bonus / baseSalary * 100m).ToString("0.0", CultureInfo.CurrentCulture) : "—";
-                charges.Add(Tuple.Create("Надбавка", Dec(days), Dec(hours), percent, bonus));
+                charges.Add(Tuple.Create(Localization.T("xls.accrualBonus"), Dec(days), Dec(hours), percent, bonus));
             }
             decimal sick = Number(row, "Б/О руб.");
-            if (sick != 0) charges.Add(Tuple.Create("Больничный / отпуск", "—", "—", "—", sick));
+            if (sick != 0) charges.Add(Tuple.Create(Localization.T("xls.accrualSick"), "—", "—", "—", sick));
 
             // Удержания
             List<Tuple<string, decimal>> deductions = new List<Tuple<string, decimal>>();
             decimal tax = Number(row, "НДФЛ руб.");
             decimal fszen = Number(row, "ФСЗН руб.");
             decimal union = Number(row, "Профс. руб.");
-            if (tax != 0) deductions.Add(Tuple.Create("Подоходный налог (13%)", tax));
-            if (fszen != 0) deductions.Add(Tuple.Create("Пенсионный взнос (1%)", fszen));
-            if (union != 0) deductions.Add(Tuple.Create("Профсоюзный взнос (1%)", union));
+            if (tax != 0) deductions.Add(Tuple.Create(Localization.T("xls.deductTax"), tax));
+            if (fszen != 0) deductions.Add(Tuple.Create(Localization.T("xls.deductFszen"), fszen));
+            if (union != 0) deductions.Add(Tuple.Create(Localization.T("xls.deductUnion"), union));
 
             int lines = Math.Max(charges.Count, deductions.Count);
             for (int i = 0; i < lines; i++)
@@ -1177,18 +1186,18 @@ namespace PayrollClient.Services
             decimal held = tax + fszen + union;
 
             DrawTotalRow(sheet, line, firstColumn, lastColumn);
-            sheet.Cell(line, 1).Value = "Итого начислено";
+            sheet.Cell(line, 1).Value = Localization.T("xls.totalGross");
             sheet.Range(line, 1, line, 4).Merge();
             sheet.Cell(line, 5).Value = gross;
             sheet.Cell(line, 5).Style.NumberFormat.Format = "#,##0.00";
-            sheet.Cell(line, 6).Value = "Итого удержано";
+            sheet.Cell(line, 6).Value = Localization.T("xls.totalHeld");
             sheet.Cell(line, 7).Value = held;
             sheet.Cell(line, 7).Style.NumberFormat.Format = "#,##0.00";
             line++;
 
             // К выплате (крупно, с рамкой)
             decimal net = Number(row, "К выплате руб.");
-            sheet.Cell(line, 1).Value = "К ВЫПЛАТЕ";
+            sheet.Cell(line, 1).Value = Localization.T("xls.netToPay");
             sheet.Range(line, 1, line, 6).Merge();
             sheet.Cell(line, 7).Value = net;
             sheet.Cell(line, 7).Style.NumberFormat.Format = "#,##0.00";
@@ -1205,14 +1214,16 @@ namespace PayrollClient.Services
             decimal secondHalf = Number(row, "2-я пол. руб.");
             if (firstHalf != 0 || secondHalf != 0)
             {
-                DrawHeaderRow(sheet, line, firstColumn, "Выплата", "Период", "Сумма, руб.");
+                DrawHeaderRow(sheet, line, firstColumn,
+                    Localization.T("xls.colPayment"), Localization.T("xls.colPeriod"),
+                    Localization.T("xls.colSum"));
                 sheet.Range(line, 3, line, lastColumn).Merge();
                 line++;
 
                 string[,] parts =
                 {
-                    { "1-я половина", "с 1 по 15 число" },
-                    { "2-я половина", "с 16 по последнее число" }
+                    { Localization.T("xls.halfOne"), Localization.T("xls.halfOneRange") },
+                    { Localization.T("xls.halfTwo"), Localization.T("xls.halfTwoRange") }
                 };
                 decimal[] sums = { firstHalf, secondHalf };
                 for (int i = 0; i < 2; i++)
@@ -1233,18 +1244,18 @@ namespace PayrollClient.Services
             decimal taxable = gross - deduction;
             if (taxable < 0) taxable = 0;
 
-            sheet.Cell(line, 1).Value = string.Format("Для расчёта подоходного налога за {0} {1}:",
-                MonthNames[month - 1].ToLower(), year);
+            sheet.Cell(line, 1).Value = string.Format(Localization.T("xls.taxSection"),
+                MonthName(month), year);
             sheet.Range(line, 1, line, lastColumn).Merge();
             SetFont(sheet.Cell(line, 1).Style, 10.5, true);
             line++;
 
             string[,] taxRows =
             {
-                { "Начислено для подоходного", gross.ToString("N2") },
-                { "Вычеты", deduction.ToString("N2") },
-                { "Облагаемая сумма", taxable.ToString("N2") },
-                { "Удержано подоходного налога", tax.ToString("N2") }
+                { Localization.T("xls.taxGross"), gross.ToString("N2") },
+                { Localization.T("xls.taxDeductions"), deduction.ToString("N2") },
+                { Localization.T("xls.taxBase"), taxable.ToString("N2") },
+                { Localization.T("xls.taxHeld"), tax.ToString("N2") }
             };
             for (int i = 0; i < taxRows.GetLength(0); i++)
             {
@@ -1266,7 +1277,9 @@ namespace PayrollClient.Services
             const int lastColumn = 5;
             int line = 4;
 
-            DrawHeaderRow(sheet, line, firstColumn, "Вид выплаты", "Дни (1-я пол.)", "Часы (1-я пол.)", "%", "Сумма, руб.");
+            DrawHeaderRow(sheet, line, firstColumn, Localization.T("xls.colPaymentKind"),
+                Localization.T("xls.colDaysHalf"), Localization.T("xls.colHoursHalf"),
+                Localization.T("xls.colPercent"), Localization.T("xls.colSum"));
             int headerRow = line;
             line++;
 
@@ -1277,8 +1290,8 @@ namespace PayrollClient.Services
             decimal advance = Number(row, "Аванс (1-я пол.) руб.");
 
             List<Tuple<string, decimal>> rows = new List<Tuple<string, decimal>>();
-            if (salaryHalf != 0) rows.Add(Tuple.Create("Оклад (50% месячного оклада)", salaryHalf));
-            if (bonusHalf != 0) rows.Add(Tuple.Create("Надбавка (50% месячной надбавки)", bonusHalf));
+            if (salaryHalf != 0) rows.Add(Tuple.Create(Localization.T("xls.accrualSalaryHalf"), salaryHalf));
+            if (bonusHalf != 0) rows.Add(Tuple.Create(Localization.T("xls.accrualBonusHalf"), bonusHalf));
 
             foreach (var item in rows)
             {
@@ -1295,20 +1308,30 @@ namespace PayrollClient.Services
             }
 
             DrawTotalRow(sheet, line, firstColumn, lastColumn);
-            sheet.Cell(line, 1).Value = "АВАНС ЗА 1-Ю ПОЛОВИНУ";
+            sheet.Cell(line, 1).Value = Localization.T("xls.advanceTotal");
             sheet.Range(line, 1, line, 4).Merge();
             sheet.Cell(line, 5).Value = advance;
             sheet.Cell(line, 5).Style.NumberFormat.Format = "#,##0.00";
             line++;
 
             line++;
-            sheet.Cell(line, 1).Value = "Аванс выплачивается в середине месяца; окончательный расчёт — по итогам месяца.";
+            sheet.Cell(line, 1).Value = Localization.T("xls.advanceNote");
             sheet.Range(line, 1, line, lastColumn).Merge();
             SetFont(sheet.Cell(line, 1).Style, 9);
             sheet.Cell(line, 1).Style.Font.FontColor = XLColor.FromHtml("#5B6770");
             sheet.Cell(line, 1).Style.Alignment.WrapText = true;
 
             FinishSheet(sheet, headerRow, headerRow + 1, lastColumn);
+        }
+
+        // Название месяца на текущем языке интерфейса — для заголовков листов.
+        // MonthNames остаются русскими: по ним распознаётся структура
+        // импортируемого табеля, и менять их нельзя.
+        private static string MonthName(int month)
+        {
+            if (month < 1 || month > 12) month = 1;
+            string name = Localization.T("month." + month);
+            return string.IsNullOrEmpty(name) ? MonthNames[month - 1].ToLower() : name.ToLower();
         }
 
         // Общая отделка листа: ширины колонок, границы печати, закрепление шапки

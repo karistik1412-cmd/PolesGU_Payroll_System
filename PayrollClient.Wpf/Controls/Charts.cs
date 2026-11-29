@@ -502,11 +502,14 @@ namespace PayrollClient.Controls
 
             // Подписи месяцев — одна буква: при узкой карточке трёхбуквенные
             // подписи наезжали друг на друга и превращались в кашу.
-            string[] months =
+            // Буквы берутся из названия месяца на текущем языке интерфейса,
+            // поэтому при смене языка меняются и подписи на графике.
+            string[] months = new string[12];
+            for (int i = 0; i < 12; i++)
             {
-                "Я", "Ф", "М", "А", "М", "И",
-                "И", "А", "С", "О", "Н", "Д"
-            };
+                string name = Localization.T("month." + (i + 1));
+                months[i] = string.IsNullOrEmpty(name) ? string.Empty : name.Substring(0, 1).ToUpperInvariant();
+            }
             double slot = plotW / 12.0;
             for (int i = 0; i < 12; i++)
             {
