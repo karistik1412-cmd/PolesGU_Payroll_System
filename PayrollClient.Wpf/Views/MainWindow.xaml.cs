@@ -631,7 +631,8 @@ namespace PayrollClient.Views
 
             header.Children.Add(new TextBlock
             {
-                Text = string.Format("Графики за {0} {1} г.", MonthName(_selectedMonth).ToLower(), _selectedYear),
+                Text = string.Format(Localization.T("chart.sheetTitle"),
+                    MonthName(_selectedMonth).ToLower(), _selectedYear),
                 FontSize = 16,
                 FontWeight = FontWeights.Bold,
                 Foreground = Brushes.Black
@@ -639,7 +640,8 @@ namespace PayrollClient.Views
 
             header.Children.Add(new TextBlock
             {
-                Text = "Сформировано " + DateTime.Now.ToString("dd.MM.yyyy HH:mm"),
+                Text = string.Format(Localization.T("chart.formedAt"),
+                    DateTime.Now.ToString("dd.MM.yyyy HH:mm")),
                 FontSize = 8.5,
                 Foreground = Brushes.Gray,
                 Margin = new Thickness(0, 2, 0, 0)
@@ -844,20 +846,31 @@ namespace PayrollClient.Views
                 return;
             }
 
-            List<string> allNames = HoursSource()
-                .Select(i => i.Label)
-                .Where(n => !string.IsNullOrWhiteSpace(n))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+            // Сотрудники группируются по кафедрам: когда кафедр несколько,
+            // по фамилии не понять, кто к какой относится.
+            List<ChartEmployeeGroup> groups = HoursSource()
+                .GroupBy(i => string.IsNullOrWhiteSpace(i.Group) ? string.Empty : i.Group)
+                .OrderBy(g => g.Key, StringComparer.CurrentCulture)
+                .Select(g => new ChartEmployeeGroup(
+                    g.Key,
+                    g.Select(i => i.Label)
+                     .Where(n => !string.IsNullOrWhiteSpace(n))
+                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(n => n, StringComparer.CurrentCulture)))
                 .ToList();
 
-            if (allNames.Count == 0)
+            int totalNames = groups.Sum(g => g.Names.Count);
+            if (totalNames == 0)
             {
                 MessageBox.Show(Localization.T("chart.deptNoEmployees"), Localization.T("common.attention"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
-            EmployeePickerWindow picker = new EmployeePickerWindow(allNames, _hoursFilter);
+            // Одна кафедра — список без заголовков, несколько — с группировкой
+            EmployeePickerWindow picker = groups.Count == 1
+                ? new EmployeePickerWindow(groups[0].Names, _hoursFilter)
+                : new EmployeePickerWindow(groups, _hoursFilter);
             picker.Owner = this;
             if (picker.ShowDialog() != true) return;
 
@@ -2674,6 +2687,15 @@ namespace PayrollClient.Views
             }
         }
 
+        // Заголовок столбца на языке интерфейса. Если перевода нет,
+        // возвращается исходное (серверное) имя, а не ключ «col.…».
+        private static string ColumnHeader(string original)
+        {
+            string key = "col." + original;
+            string text = Localization.T(key);
+            return text == key ? original : text;
+        }
+
         // Поиск по ФИО в таблице расчёта
         private void ApplyPayrollFilter()
         {
@@ -2806,7 +2828,10 @@ namespace PayrollClient.Views
                 List<DataColumn> visible = _payrollResult.Columns.Cast<DataColumn>()
                     .Where(c => c.ColumnName != SortFactDaysColumn &&
                                 c.ColumnName != SortFactHoursColumn).ToList();
-                string[] headers = visible.Select(c => OriginalColumnName(c.ColumnName)).ToArray();
+                // Заголовки — на языке интерфейса: ключ «col.<имя колонки>»
+                // есть для всех столбцов расчёта, а исходное имя остаётся
+                // запасным вариантом для неизвестных колонок.
+                string[] headers = visible.Select(c => ColumnHeader(OriginalColumnName(c.ColumnName))).ToArray();
                 DataTable export = _payrollResult.Copy();
                 foreach (string service in new[] { SortFactDaysColumn, SortFactHoursColumn })
                     if (export.Columns.Contains(service)) export.Columns.Remove(service);
@@ -2844,8 +2869,11 @@ namespace PayrollClient.Views
             {
                 Title = Localization.T("payroll.payslip"),
                 Filter = "Excel (*.xlsx)|*.xlsx",
-                FileName = string.Format("Листок_{0}.xlsx",
-                    Convert.ToString(GetCell(selected.Row, "ФИО")))
+                FileName = string.Format("{0}_{1}_{2}_{3}.xlsx",
+                    Localization.T("xls.sheetPayslip"),
+                    Convert.ToString(GetCell(selected.Row, "ФИО")),
+                    MonthName(_selectedMonth),
+                    _payrollHalf == 1 ? "1-я половина" : "месяц")
             };
             if (dialog.ShowDialog() != true) return;
 
