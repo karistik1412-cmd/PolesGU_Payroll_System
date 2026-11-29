@@ -134,6 +134,7 @@
       <DependentUpon>ChartPrintPreviewWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="Views\ChartValuePickerWindow.cs" />
     <Compile Include="Views\EmployeePickerWindow.xaml.cs">
       <DependentUpon>EmployeePickerWindow.xaml</DependentUpon>
       <SubType>Code</SubType>

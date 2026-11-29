@@ -40,6 +40,14 @@ namespace PayrollClient.Controls
         public double Amount { get; set; }
         public Brush Fill { get; set; }
         public string Tooltip { get; set; }
+
+        // Подпись на самом сегменте: название и сумма. Пустая строка —
+        // сегмент без подписи (так выглядит «всё вместе»).
+        public string Label { get; set; }
+
+        // Признак «сводный сегмент»: когда выбрано несколько значений,
+        // подписи на сегментах убираются, чтобы не рябило в глазах.
+        public bool IsAggregate { get; set; }
     }
 
     // =====================================================================
@@ -284,10 +292,38 @@ namespace PayrollClient.Controls
             {
                 double sweep = slice.Amount / _total * 360.0;
                 AddArc(cx, cy, outer, inner, angle, sweep, slice.Fill, slice.Tooltip);
+
+                // Подпись на сегменте: видно, какой кусок чему соответствует.
+                // На сводном сегменте «выбрано 2» подпись не нужна.
+                if (!string.IsNullOrEmpty(slice.Label) && !slice.IsAggregate && sweep >= 28)
+                {
+                    double middle = (angle + sweep / 2) * Math.PI / 180.0;
+                    double radius = inner + thickness / 2;
+                    AddSliceLabel(slice.Label, cx + Math.Cos(middle) * radius, cy + Math.Sin(middle) * radius);
+                }
+
                 angle += sweep;
             }
 
-            // Подпись в центре кольца: общая сумма
+            // Подпись на сегменте кольца: белый текст с обводкой, чтобы читался
+        // и на светлой, и на тёмной заливке.
+        private void AddSliceLabel(string text, double x, double y)
+        {
+            TextBlock label = new TextBlock
+            {
+                Text = text,
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                TextAlignment = TextAlignment.Center
+            };
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(label, x - label.DesiredSize.Width / 2);
+            Canvas.SetTop(label, y - label.DesiredSize.Height / 2);
+            _canvas.Children.Add(label);
+        }
+
+        // Подпись в центре кольца: общая сумма
             TextBlock center = new TextBlock
             {
                 Text = FormatShort(_total),
@@ -410,6 +446,15 @@ namespace PayrollClient.Controls
         private double[] _gross = new double[12];
         private int _currentMonth;
 
+        // Месяцы (1..12), которые нужно подписать суммой. Пусто — подписан
+        // только текущий месяц, как было раньше. Так «один месяц» выделяет
+        // ровно выбранный месяц, а «несколько» — сразу нужные.
+        private int[] _labels = new int[0];
+
+        // Показывать только месяцы с данными: в режиме «все месяцы года»
+        // пустые столбцы на графике не нужны.
+        private bool _onlyFilled;
+
         public TrendChart()
         {
             Children.Add(_canvas);
@@ -430,9 +475,19 @@ namespace PayrollClient.Controls
 
         public void SetData(double[] net, double[] gross, int currentMonth)
         {
+            SetData(net, gross, currentMonth, null, false);
+        }
+
+        // labels — месяцы, которые подписываем суммой; onlyFilled — показывать
+        // только месяцы с данными.
+        public void SetData(double[] net, double[] gross, int currentMonth,
+                            IEnumerable<int> labels, bool onlyFilled)
+        {
             _net = net ?? new double[12];
             _gross = gross ?? new double[12];
             _currentMonth = currentMonth;
+            _labels = labels == null ? new int[0] : labels.Where(m => m >= 1 && m <= 12).Distinct().ToArray();
+            _onlyFilled = onlyFilled;
             Redraw();
         }
 
@@ -510,18 +565,29 @@ namespace PayrollClient.Controls
                 string name = Localization.T("month." + (i + 1));
                 months[i] = string.IsNullOrEmpty(name) ? string.Empty : name.Substring(0, 1).ToUpperInvariant();
             }
-            double slot = plotW / 12.0;
+
+            // Показываем либо весь год, либо только месяцы с данными
+            List<int> shown = new List<int>();
             for (int i = 0; i < 12; i++)
+            {
+                bool filled = _net[i] > 0 || _gross[i] > 0;
+                if (_onlyFilled && !filled) continue;
+                shown.Add(i);
+            }
+            if (shown.Count == 0) shown.Add(_currentMonth - 1);
+
+            double slot = plotW / Math.Max(1, shown.Count);
+            for (int k = 0; k < shown.Count; k++)
             {
                 TextBlock monthLabel = new TextBlock
                 {
-                    Text = months[i],
+                    Text = months[shown[k]],
                     FontSize = 9.5,
                     Foreground = dim,
                     Width = slot,
                     TextAlignment = TextAlignment.Center
                 };
-                Canvas.SetLeft(monthLabel, left + slot * i);
+                Canvas.SetLeft(monthLabel, left + slot * k);
                 Canvas.SetTop(monthLabel, top + plotH + 4);
                 _canvas.Children.Add(monthLabel);
             }
@@ -529,9 +595,9 @@ namespace PayrollClient.Controls
             // Заливка под линией «К выплате»
             PointCollection netPoints = new PointCollection();
             PointCollection grossPoints = new PointCollection();
-            for (int i = 0; i < 12; i++)
+            foreach (int i in shown)
             {
-                double x = left + slot * i + slot / 2;
+                double x = left + slot * shown.IndexOf(i) + slot / 2;
                 netPoints.Add(new Point(x, top + plotH - (_net[i] / maxAxis) * plotH));
                 grossPoints.Add(new Point(x, top + plotH - (_gross[i] / maxAxis) * plotH));
             }
@@ -557,34 +623,64 @@ namespace PayrollClient.Controls
             _canvas.Children.Add(CreateLine(netPoints, primary, 2.4));
             _canvas.Children.Add(CreateLine(grossPoints, secondary, 1.6));
 
-            // Точка текущего месяца
-            if (_currentMonth >= 1 && _currentMonth <= 12)
-            {
-                Point current = netPoints[_currentMonth - 1];
-                Ellipse marker = new Ellipse
-                {
-                    Width = 9,
-                    Height = 9,
-                    Fill = primary,
-                    Stroke = Brushes.White,
-                    StrokeThickness = 2
-                };
-                Canvas.SetLeft(marker, current.X - 4.5);
-                Canvas.SetTop(marker, current.Y - 4.5);
-                marker.ToolTip = string.Format("{0}: {1} р.", months[_currentMonth - 1], _net[_currentMonth - 1].ToString("N2"));
-                _canvas.Children.Add(marker);
+            // Точки текущего месяца и месяцев, выбранных в меню
+            List<int> labelled = new List<int>(_labels);
+            if (labelled.Count == 0) labelled.Add(_currentMonth);
 
+            HashSet<int> labelledSet = new HashSet<int>(labelled);
+            double previousLabelRight = double.NegativeInfinity;
+
+            foreach (int month in shown)
+            {
+                int index = shown.IndexOf(month);
+                Point point = netPoints[index];
+                bool isCurrent = month == _currentMonth;
+
+                // Маркер ставим на текущий месяц и на все подписанные
+                if (isCurrent || labelledSet.Contains(month))
+                {
+                    Ellipse marker = new Ellipse
+                    {
+                        Width = isCurrent ? 9 : 7,
+                        Height = isCurrent ? 9 : 7,
+                        Fill = primary,
+                        Stroke = Brushes.White,
+                        StrokeThickness = isCurrent ? 2 : 1.5
+                    };
+                    Canvas.SetLeft(marker, point.X - marker.Width / 2);
+                    Canvas.SetTop(marker, point.Y - marker.Height / 2);
+                    marker.ToolTip = string.Format("{0}: {1} р.",
+                        months[month - 1], _net[month - 1].ToString("N2"));
+                    _canvas.Children.Add(marker);
+                }
+
+                if (!labelledSet.Contains(month)) continue;
+
+                // Подпись суммы. Близкие по горизонтали подписи разводим по
+                // высоте, иначе при нескольких выбранных месяцах числа
+                // наезжают друг на друга.
                 TextBlock value = new TextBlock
                 {
-                    Text = _net[_currentMonth - 1].ToString("N2"),
-                    FontSize = 10,
+                    Text = _net[month - 1].ToString("N0"),
+                    FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = primary
                 };
                 value.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Canvas.SetLeft(value, Math.Min(current.X - value.DesiredSize.Width / 2, left + plotW - value.DesiredSize.Width));
-                Canvas.SetTop(value, current.Y - 20);
+
+                double labelLeft = Math.Max(0,
+                    Math.Min(point.X - value.DesiredSize.Width / 2,
+                             left + plotW - value.DesiredSize.Width));
+
+                double labelTop = point.Y - 18;
+                if (labelLeft < previousLabelRight + 4) labelTop = point.Y - 32;
+                labelTop = Math.Max(0, labelTop);
+
+                Canvas.SetLeft(value, labelLeft);
+                Canvas.SetTop(value, labelTop);
                 _canvas.Children.Add(value);
+
+                previousLabelRight = labelLeft + value.DesiredSize.Width;
             }
         }
 
