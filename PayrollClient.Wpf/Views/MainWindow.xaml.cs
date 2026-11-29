@@ -59,6 +59,19 @@ namespace PayrollClient.Views
 
         // Кнопка «Кафедра» в шапке первого графика
         private Button _deptButton;
+
+        // График 2 «Структура фонда»: полный набор долей и выбранные
+        // названия. Пустой список — показывать всё.
+        private DoughnutChart _structureChart;
+        private List<SliceItem> _structureAll = new List<SliceItem>();
+        private List<string> _structureFilter = new List<string>();
+        private Button _structureButton;
+
+        // График 3 «Динамика за год»: какие месяцы подписывать суммой.
+        // Пустой список — только выбранный месяц.
+        private TrendChart _trendChart;
+        private List<int> _trendLabels = new List<int>();
+        private Button _trendButton;
         private List<SliceItem> _structureData;
         private double[] _trendNet;
         private double[] _trendGross;
@@ -538,8 +551,10 @@ namespace PayrollClient.Views
 
             Border card1 = CreateChartCard(Localization.T("chart.title1"), deptChart,
                                            showEmployeePicker: false, showDepartmentPicker: true);
-            Border card2 = CreateChartCard(Localization.T("chart.title2"), structureChart);
-            Border card3 = CreateChartCard(Localization.T("chart.title3"), trendChart);
+            Border card2 = CreateChartCard(Localization.T("chart.title2"), structureChart,
+                                           showStructurePicker: true);
+            Border card3 = CreateChartCard(Localization.T("chart.title3"), trendChart,
+                                           showTrendPicker: true);
             Border card4 = CreateChartCard(Localization.T("chart.title4"), hoursChart,
                                            showEmployeePicker: true);
 
@@ -794,7 +809,7 @@ namespace PayrollClient.Views
                 TrendChart copy = new TrendChart();
                 double[] net = _trendNet ?? new double[12];
                 double[] gross = _trendGross ?? new double[12];
-                copy.SetData(net, gross, _selectedMonth);
+                copy.SetData(net, gross, _selectedMonth, _trendLabels, _trendLabels.Count > 1);
                 return copy;
             }
 
@@ -980,6 +995,277 @@ namespace PayrollClient.Views
             ApplyHoursFilter();
         }
 
+        // =====================================================================
+        //  График 2: состав кольцевой диаграммы
+        // =====================================================================
+        private void OnPickStructureSlices(object sender, RoutedEventArgs e)
+        {
+            List<SliceItem> all = _structureAll ?? new List<SliceItem>();
+            if (all.Count == 0)
+            {
+                MessageBox.Show(Localization.T("chart.emptyMonth"), Localization.T("common.attention"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            ContextMenu menu = new ContextMenu();
+
+            MenuItem allItem = new MenuItem
+            {
+                Header = Localization.T("chart.compositionAll"),
+                Padding = new Thickness(10, 4, 16, 4),
+                FontWeight = _structureFilter.Count == 0 ? FontWeights.SemiBold : FontWeights.Normal
+            };
+            allItem.Click += (s, ev) => SetStructureFilter(new List<string>());
+            menu.Items.Add(allItem);
+
+            MenuItem choose = new MenuItem
+            {
+                Header = Localization.T("chart.compositionPick"),
+                Padding = new Thickness(10, 4, 16, 4)
+            };
+            choose.Click += (s, ev) => PickStructureFromDialog();
+            menu.Items.Add(choose);
+
+            menu.Items.Add(new Separator());
+
+            // Каждая доля по отдельности: отметили — на графике только она,
+            // поэтому её легко рассмотреть и подписать.
+            foreach (SliceItem slice in all)
+            {
+                string name = slice.Name;
+                MenuItem entry = new MenuItem
+                {
+                    Header = string.Format("{0}  —  {1} р.", name, slice.Amount.ToString("N2")),
+                    Padding = new Thickness(10, 4, 16, 4),
+                    FontWeight = _structureFilter.Count == 1 &&
+                                 string.Equals(_structureFilter[0], name, StringComparison.OrdinalIgnoreCase)
+                        ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                entry.Click += (s, ev) => SetStructureFilter(new List<string> { name });
+                menu.Items.Add(entry);
+            }
+
+            Button button = sender as Button;
+            menu.PlacementTarget = (UIElement)button ?? (UIElement)_structureChart;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        // Диалог с флажками — когда нужно отметить произвольный набор долей
+        private void PickStructureFromDialog()
+        {
+            List<string> names = _structureAll.Select(s => s.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+
+            ChartValuePickerWindow picker = new ChartValuePickerWindow(
+                Localization.T("chart.compositionPick"),
+                Localization.T("chart.compositionHint"), names, _structureFilter);
+            picker.Owner = this;
+            if (picker.ShowDialog() != true) return;
+
+            SetStructureFilter(picker.SelectedValues ?? new List<string>());
+        }
+
+        private void SetStructureFilter(List<string> names)
+        {
+            _structureFilter = names ?? new List<string>();
+            ApplyStructureFilter();
+        }
+
+        // Кольцо: одна доля, несколько долей или всё вместе
+        private void ApplyStructureFilter()
+        {
+            if (_structureChart == null) return;
+
+            List<SliceItem> all = _structureAll ?? new List<SliceItem>();
+            if (all.Count == 0) return;
+
+            List<SliceItem> shown;
+            if (_structureFilter.Count == 0)
+            {
+                shown = all;
+            }
+            else
+            {
+                HashSet<string> allowed = new HashSet<string>(_structureFilter, StringComparer.OrdinalIgnoreCase);
+                shown = all.Where(x => allowed.Contains(x.Name ?? string.Empty)).ToList();
+                if (shown.Count == 0) shown = all;
+            }
+
+            // Подписи: у одной доли — название и сумма, у нескольких — сводный
+            // сегмент «выбрано N» рядом с остатком.
+            bool single = shown.Count == 1 && _structureFilter.Count == 1;
+            List<SliceItem> drawn = new List<SliceItem>();
+
+            if (single)
+            {
+                SliceItem only = shown[0];
+                drawn.Add(new SliceItem
+                {
+                    Name = only.Name,
+                    Amount = only.Amount,
+                    Fill = only.Fill,
+                    Tooltip = only.Tooltip,
+                    Label = string.Format("{0}\n{1} р.", ShortenSliceName(only.Name), only.Amount.ToString("N0"))
+                });
+            }
+            else
+            {
+                foreach (SliceItem item in shown)
+                {
+                    drawn.Add(new SliceItem
+                    {
+                        Name = item.Name,
+                        Amount = item.Amount,
+                        Fill = item.Fill,
+                        Tooltip = item.Tooltip
+                    });
+                }
+            }
+
+            _structureData = drawn;
+            _structureChart.SetData(drawn);
+
+            if (_structureButton != null)
+            {
+                _structureButton.Content = _structureFilter.Count == 0
+                    ? Localization.T("chart.compositionAll")
+                    : _structureFilter.Count == 1
+                        ? string.Format("{0}: {1}", Localization.T("chart.composition"),
+                            ShortenSliceName(_structureFilter[0]))
+                        : string.Format("{0}: {1}", Localization.T("chart.compositionPick"),
+                            _structureFilter.Count);
+            }
+        }
+
+        // Длинные названия долей не помещаются на сегменте кольца
+        private static string ShortenSliceName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return string.Empty;
+            return name.Length <= 12 ? name : name.Substring(0, 11) + "…";
+        }
+
+        // =====================================================================
+        //  График 3: какие месяцы подписывать суммой
+        // =====================================================================
+        private void OnPickTrendMonths(object sender, RoutedEventArgs e)
+        {
+            ContextMenu menu = new ContextMenu();
+
+            MenuItem current = new MenuItem
+            {
+                Header = Localization.T("chart.monthsCurrent"),
+                Padding = new Thickness(10, 4, 16, 4),
+                FontWeight = _trendLabels.Count == 0 ? FontWeights.SemiBold : FontWeights.Normal
+            };
+            current.Click += (s, ev) => SetTrendLabels(new List<int>());
+            menu.Items.Add(current);
+
+            MenuItem allFilled = new MenuItem
+            {
+                Header = Localization.T("chart.monthsFilled"),
+                Padding = new Thickness(10, 4, 16, 4)
+            };
+            allFilled.Click += (s, ev) => SetTrendLabels(FilledMonths());
+            menu.Items.Add(allFilled);
+
+            MenuItem choose = new MenuItem
+            {
+                Header = Localization.T("chart.monthsPick"),
+                Padding = new Thickness(10, 4, 16, 4)
+            };
+            choose.Click += (s, ev) => PickTrendFromDialog();
+            menu.Items.Add(choose);
+
+            menu.Items.Add(new Separator());
+
+            // Отдельные месяцы: отметили один — подпись только у него
+            for (int month = 1; month <= 12; month++)
+            {
+                int chosen = month;
+                MenuItem entry = new MenuItem
+                {
+                    Header = Localization.T("month." + month),
+                    Padding = new Thickness(10, 4, 16, 4),
+                    FontWeight = _trendLabels.Count == 1 && _trendLabels[0] == month
+                        ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                entry.Click += (s, ev) => SetTrendLabels(new List<int> { chosen });
+                menu.Items.Add(entry);
+            }
+
+            Button button = sender as Button;
+            menu.PlacementTarget = (UIElement)button ?? (UIElement)_trendChart;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private void PickTrendFromDialog()
+        {
+            List<string> names = new List<string>();
+            for (int month = 1; month <= 12; month++) names.Add(Localization.T("month." + month));
+
+            List<string> selected = _trendLabels.Select(m => Localization.T("month." + m)).ToList();
+
+            ChartValuePickerWindow picker = new ChartValuePickerWindow(
+                Localization.T("chart.monthsPick"), Localization.T("chart.monthsHint"), names, selected);
+            picker.Owner = this;
+            if (picker.ShowDialog() != true) return;
+
+            List<string> chosen = picker.SelectedValues ?? new List<string>();
+            List<int> months = new List<int>();
+            for (int month = 1; month <= 12; month++)
+                if (chosen.Any(c => string.Equals(c, Localization.T("month." + month), StringComparison.OrdinalIgnoreCase)))
+                    months.Add(month);
+
+            SetTrendLabels(months);
+        }
+
+        private void SetTrendLabels(List<int> months)
+        {
+            _trendLabels = months == null ? new List<int>() : months.Distinct().OrderBy(m => m).ToList();
+            ApplyTrendLabels();
+        }
+
+        // Месяцы, за которые есть начисления: их и подписываем по умолчанию
+        private List<int> FilledMonths()
+        {
+            List<int> months = new List<int>();
+            double[] gross = _trendGross ?? new double[12];
+            double[] net = _trendNet ?? new double[12];
+            for (int i = 0; i < 12; i++)
+                if (gross[i] > 0 || net[i] > 0) months.Add(i + 1);
+            return months.Count == 0 ? new List<int> { _selectedMonth } : months;
+        }
+
+        private void ApplyTrendLabels()
+        {
+            if (_trendChart == null) return;
+
+            double[] net = _trendNet ?? new double[12];
+            double[] gross = _trendGross ?? new double[12];
+
+            // «Все месяцы года» дополнительно скрывает пустые месяцы:
+            // подписей много, и пустые столбцы только мешают.
+            bool onlyFilled = _trendLabels.Count > 1;
+
+            _trendChart.SetData(net, gross, _selectedMonth, _trendLabels, onlyFilled);
+
+            if (_trendButton != null)
+            {
+                string caption;
+                if (_trendLabels.Count == 0)
+                    caption = string.Format("{0}: {1}", Localization.T("chart.monthsCount"),
+                        Localization.T("month." + _selectedMonth));
+                else if (_trendLabels.Count == 1)
+                    caption = string.Format("{0}: {1}", Localization.T("chart.monthsCount"),
+                        Localization.T("month." + _trendLabels[0]));
+                else
+                    caption = string.Format("{0}: {1}", Localization.T("chart.monthsCount"), _trendLabels.Count);
+                _trendButton.Content = caption;
+            }
+        }
+
         // Первый график: одна выбранная кафедра или все сразу
         private void ApplyDepartmentFilter()
         {
@@ -1007,7 +1293,8 @@ namespace PayrollClient.Views
         // место. Высоту задаём явно — StackPanel не растягивает дочерние элементы,
         // из-за чего Canvas получал нулевую высоту и ничего не рисовал.
         private Border CreateChartCard(string title, FrameworkElement chart, bool showEmployeePicker = false,
-                                       bool showDepartmentPicker = false)
+                                       bool showDepartmentPicker = false, bool showStructurePicker = false,
+                                       bool showTrendPicker = false)
         {
             Border card = new Border
             {
@@ -1048,6 +1335,40 @@ namespace PayrollClient.Views
                 _deptButton.Click += OnPickChartDepartment;
                 Grid.SetColumn(_deptButton, 1);
                 header.Children.Add(_deptButton);
+            }
+
+            if (showStructurePicker)
+            {
+                _structureButton = new Button
+                {
+                    Content = Localization.T("chart.compositionAll"),
+                    Style = (Style)Application.Current.Resources["GhostButton"],
+                    FontSize = 11,
+                    Height = 24,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = Localization.T("chart.compositionHint")
+                };
+                _structureButton.Click += OnPickStructureSlices;
+                Grid.SetColumn(_structureButton, 1);
+                header.Children.Add(_structureButton);
+            }
+
+            if (showTrendPicker)
+            {
+                _trendButton = new Button
+                {
+                    Content = Localization.T("chart.monthsAll"),
+                    Style = (Style)Application.Current.Resources["GhostButton"],
+                    FontSize = 11,
+                    Height = 24,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = Localization.T("chart.monthsHint")
+                };
+                _trendButton.Click += OnPickTrendMonths;
+                Grid.SetColumn(_trendButton, 1);
+                header.Children.Add(_trendButton);
             }
 
             if (showEmployeePicker)
@@ -1209,8 +1530,17 @@ namespace PayrollClient.Views
                         Tooltip = string.Format("Профсоюз (1%): {0} р.", data.TotalUnion.ToString("N2"))
                     });
                 }
-                _structureData = slices;
-                structureChart.SetData(slices);
+                _structureAll = slices;
+                _structureChart = structureChart;
+
+                // Ранее выбранные доли могли исчезнуть (другие данные) —
+                // тогда снова показываем всё.
+                if (_structureFilter.Count > 0 &&
+                    !slices.Any(x => _structureFilter.Any(n =>
+                        string.Equals(n, x.Name, StringComparison.OrdinalIgnoreCase))))
+                    _structureFilter = new List<string>();
+
+                ApplyStructureFilter();
                 if (slices.Count == 0) structureChart.ShowEmpty(Localization.T("chart.emptyMonth"));
 
                 // График 3: годовая динамика
@@ -1228,7 +1558,8 @@ namespace PayrollClient.Views
                 }
                 _trendNet = netByMonth;
                 _trendGross = grossByMonth;
-                trendChart.SetData(netByMonth, grossByMonth, month);
+                _trendChart = trendChart;
+                ApplyTrendLabels();
 
                 // График 4: отработанные часы
                 List<BarItem> hours = new List<BarItem>();
