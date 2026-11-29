@@ -12,6 +12,7 @@ using Newtonsoft.Json;
 using PayrollClient.Controls;
 using PayrollClient.Network;
 using PayrollClient.Services;
+using PayrollServer.Logic;
 using Localization = PayrollClient.Services.Localization; // снимает конфликт с System.Windows.Localization
 
 namespace PayrollClient.Views
@@ -61,6 +62,15 @@ namespace PayrollClient.Views
         private DataView _payrollView;
         private DataGrid _payrollGrid;
         private int _payrollHalf = 2;
+
+        // Фильтр таблицы расчёта: колонка, условие и значение.
+        // Пустая колонка — фильтр выключен и показываются все сотрудники.
+        private string _payrollFilterColumn = string.Empty;
+        // В _payrollFilterOp лежит готовое выражение для RowFilter, а
+        // _payrollFilterCaption — то, что видно на кнопке.
+        private string _payrollFilterOp = string.Empty;
+        private string _payrollFilterCaption = string.Empty;
+        private Button _payrollFilterButton;
 
         // --- Состояние экрана «Пользователи» ---
         private DataTable _users;
@@ -305,6 +315,10 @@ namespace PayrollClient.Views
         private void ResetToolbar(bool showSearch = true, bool showPeriod = true)
         {
             actionBar.Children.Clear();
+
+            // Фильтр таблицы живёт до перезагрузки раздела: после неё
+            // действовал бы уже на другом наборе строк.
+            ClearPayrollColumnFilter();
 
             // Порядок на всех экранах одинаковый: сначала поиск, затем дата.
             // Если поиска нет (например, «Главная»), строка начинается с даты.
@@ -985,8 +999,10 @@ namespace PayrollClient.Views
                 {
                     foreach (DataRow row in data.DepartmentPayroll.Rows)
                     {
+                        // На графике — только аббревиатура: полное название
+                        // не помещается в подпись полосы.
                         string name = row.Table.Columns.Contains("Кафедра") && row["Кафедра"] != DBNull.Value
-                            ? UiNames.CleanDepartment(row["Кафедра"].ToString())
+                            ? DepartmentAbbreviations.ShortLabel(UiNames.CleanDepartment(row["Кафедра"].ToString()))
                             : string.Empty;
                         double gross = ReadDouble(row, "Начислено");
                         double net = ReadDouble(row, "КВыплате");
@@ -1296,7 +1312,8 @@ namespace PayrollClient.Views
                 {
                     foreach (DataRow row in _employees.Rows)
                         if (row["Кафедра"] != DBNull.Value)
-                            row["Кафедра"] = UiNames.CleanDepartment(row["Кафедра"].ToString());
+                            row["Кафедра"] = DepartmentAbbreviations.WithAbbreviation(
+                                UiNames.CleanDepartment(row["Кафедра"].ToString()));
                 }
 
                 _employeesView = _employees == null ? null : _employees.DefaultView;
@@ -2150,6 +2167,8 @@ namespace PayrollClient.Views
             AddAction(Localization.T("payroll.save"), "PrimaryButton", OnSavePayroll);
             AddAction(Localization.T("payroll.export"), "OutlineButton", OnExportPayroll);
             AddAction(Localization.T("payroll.payslip"), "OutlineButton", OnPayslipPayroll);
+            _payrollFilterButton = AddAction(Localization.T("payroll.filter"),
+                _payrollFilterColumn.Length > 0 ? "PrimaryButton" : "OutlineButton", OnPayrollFilterClick);
             AddAction(Localization.T("common.refresh"), "OutlineButton", (s, e) => LoadPayroll());
 
             pageHost.Children.Clear();
@@ -2333,6 +2352,7 @@ namespace PayrollClient.Views
 
                 BuildPayrollColumns(_payrollGrid);
                 _payrollGrid.ItemsSource = _payrollView;
+
                 ApplyPayrollFilter();
             }
             catch (Exception ex)
@@ -2341,16 +2361,326 @@ namespace PayrollClient.Views
             }
         }
 
-        // Поиск по ФИО в таблице расчёта
+        // Поиск по ФИО в таблице расчёта.
+        // Поиск и фильтр по столбцу складываются: убрав фамилию из поиска,
+        // пользователь продолжает видеть отфильтрованные строки.
         private void ApplyPayrollFilter()
+        {
+            ApplyPayrollColumnFilter();
+        }
+
+        // =====================================================================
+        //  Фильтр таблицы расчёта
+        //
+        //  Меню строится по столбцам текущей таблицы, поэтому одинаково
+        //  подходит и листку за месяц, и листку за 1-ю половину: в авансе
+        //  фильтры «Оклад», «Аванс», «Дни», «Часы», в месячном — «К выплате»,
+        //  «1-я пол.», «2-я пол.» и удержания.
+        //
+        //  Условия: равно, не равно, больше, меньше, «не пусто», плюс
+        //  «только с отклонением» (часы/дни меньше нормы, есть Б/О).
+        // =====================================================================
+        private void OnPayrollFilterClick(object sender, RoutedEventArgs e)
+        {
+            if (_payrollGrid == null) return;
+
+            ContextMenu menu = new ContextMenu();
+
+            // 1) Сброс
+            MenuItem reset = CreateMenuItem(Localization.T("payroll.filterReset"), (s, ev) =>
+            {
+                ClearPayrollColumnFilter();
+                ApplyPayrollColumnFilter();
+            });
+            reset.IsEnabled = _payrollFilterColumn.Length > 0;
+            if (_payrollFilterColumn.Length == 0) reset.FontWeight = FontWeights.SemiBold;
+            menu.Items.Add(reset);
+            menu.Items.Add(new Separator());
+
+            // 2) Колонки: у каждой — свои условия
+            foreach (DataGridColumn column in _payrollGrid.Columns)
+            {
+                string field = ColumnField(column);
+                if (field.Length == 0) continue;
+
+                MenuItem columnItem = new MenuItem
+                {
+                    Header = PayrollColumnMenuTitle(column.Header == null ? field : column.Header.ToString()),
+                    Padding = new Thickness(10, 4, 16, 4),
+                    FontWeight = field == _payrollFilterColumn ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                columnItem.Items.Add(BuildConditionMenu(field));
+                if (field == _payrollFilterColumn) columnItem.IsExpanded = true;
+                menu.Items.Add(columnItem);
+            }
+
+            menu.PlacementTarget = _payrollFilterButton;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        // Условия для одной колонки
+        private MenuItem BuildConditionMenu(string field)
+        {
+            MenuItem conditions = new MenuItem
+            {
+                Header = Localization.T("payroll.filterLabel") + ": " + ColumnTitle(field),
+                Padding = new Thickness(10, 4, 16, 4)
+            };
+
+            // Сначала готовые варианты — они закрывают почти все случаи
+            // без ввода числа: «только с отклонением», «не пусто».
+            foreach (PayrollQuickFilter quick in PayrollQuickFilters(field))
+            {
+                string title = quick.Title;
+                string expression = quick.Expression;
+                conditions.Items.Add(CreateMenuItem(title, (s, ev) =>
+                {
+                    _payrollFilterColumn = field;
+                    _payrollFilterOp = expression;
+                    _payrollFilterCaption = title;
+                    ApplyPayrollColumnFilter();
+                }));
+            }
+
+            // Затем — значения, которые уже есть в столбце: число вводить
+            // вручную не нужно, выбираем из готового списка.
+            List<decimal> values = PayrollNumericValues(field);
+            if (values.Count == 0) return conditions;
+
+            if (conditions.Items.Count > 0) conditions.Items.Add(new Separator());
+
+            MenuItem byValue = new MenuItem
+            {
+                Header = Localization.T("payroll.filterByValue"),
+                Padding = new Thickness(10, 4, 16, 4)
+            };
+
+            foreach (decimal value in values)
+            {
+                decimal chosen = value;
+                byValue.Items.Add(CreateMenuItem(value.ToString("0.##"), (s, ev) =>
+                {
+                    _payrollFilterColumn = field;
+                    _payrollFilterOp = BuildValueExpression(field, chosen);
+                    _payrollFilterCaption = string.Format("{0} = {1}",
+                        ColumnTitle(field), chosen.ToString("0.##"));
+                    ApplyPayrollColumnFilter();
+                }));
+            }
+
+            conditions.Items.Add(byValue);
+            return conditions;
+        }
+
+        // В шапке таблицы у парных столбцов стоит «Дни, дн.» — для фильтра
+        // выбираем понятное «Дни (факт/норма)».
+        private static string PayrollColumnMenuTitle(string header)
+        {
+            if (FieldIs(header, "Дни, дн.")) return "Дни (факт/норма)";
+            if (FieldIs(header, "Часы, ч.")) return "Часы (факт/норма)";
+            return header;
+        }
+
+        // Уникальные значения столбца для подменю «по значению».
+        // В столбцах «факт/норма» («18/21») берётся фактическая часть.
+        private List<decimal> PayrollNumericValues(string field)
+        {
+            List<decimal> values = new List<decimal>();
+            if (_payrollView == null) return values;
+
+            bool isNumeric = IsNumericPayrollColumn(field);
+            bool isPair = field.EndsWith("дн.") || field.EndsWith("ч.");
+            if (!isNumeric && !isPair) return values;
+
+            HashSet<decimal> seen = new HashSet<decimal>();
+            foreach (DataRowView view in _payrollView)
+            {
+                object raw = GetCell(view.Row, field);
+                if (raw == null || raw == DBNull.Value) continue;
+
+                string text = raw.ToString().Trim();
+                int slash = text.IndexOf('/');
+                if (isPair && slash > 0) text = text.Substring(0, slash);
+                if (text.Length == 0) continue;
+
+                decimal number;
+                if (!decimal.TryParse(text.Replace(',', '.'), NumberStyles.Any,
+                        CultureInfo.InvariantCulture, out number)) continue;
+
+                if (seen.Add(number) && values.Count < 30) values.Add(number);
+            }
+
+            values.Sort();
+            return values;
+        }
+
+        // Выражение «равно значению» для столбца
+        private static string BuildValueExpression(string field, decimal value)
+        {
+            string column = "[" + SafeColumnName(field).Replace("]", "\\]") + "]";
+            string number = value.ToString(CultureInfo.InvariantCulture);
+            // Столбцы «дн.» и «ч.» хранят строку «факт/норма»: ищем по началу,
+            // иначе равенство никогда не совпадёт («18» против «18/21»).
+            if (field.EndsWith("дн.") || field.EndsWith("ч."))
+                return string.Format("{0} LIKE '{1}/%'", column, number);
+            return string.Format("{0} = {1}", column, number);
+        }
+
+        // Название условия для подписи на кнопке.
+        // Для быстрых условий хранится готовое название, для фильтра
+        // по значению — «Колонка = значение».
+        private string FilterCaption()
+        {
+            return _payrollFilterColumn.Length == 0 ? string.Empty : _payrollFilterCaption;
+        }
+
+        // Снимает фильтр по столбцу. Вызывается при перезагрузке раздела
+        // и по пункту «Показать всех» в меню фильтра.
+        private void ClearPayrollColumnFilter()
+        {
+            _payrollFilterColumn = string.Empty;
+            _payrollFilterOp = string.Empty;
+            _payrollFilterCaption = string.Empty;
+            _payrollFilterButton = null;
+        }
+
+        // Применяет фильтр по колонке, сохраняя поиск по ФИО
+        private void ApplyPayrollColumnFilter()
         {
             if (_payrollView == null) return;
 
-            string query = txtSearch.Text.Trim();
-            if (string.IsNullOrEmpty(query)) _payrollView.RowFilter = string.Empty;
-            else _payrollView.RowFilter = string.Format("[ФИО] LIKE '%{0}%'", query.Replace("'", "''"));
+            // После смены этапа набор столбцов другой: фильтр по исчезнувшему
+            // столбцу снимаем, иначе DataView не примет условие.
+            if (_payrollFilterColumn.Length > 0 && FindColumn(_payrollResult, _payrollFilterColumn) == null)
+            {
+                _payrollFilterColumn = string.Empty;
+                _payrollFilterOp = string.Empty;
+                _payrollFilterCaption = string.Empty;
+            }
+
+            string search = txtSearch.Text.Trim();
+            List<string> parts = new List<string>();
+
+            if (search.Length > 0)
+                parts.Add(string.Format("[ФИО] LIKE '%{0}%'", search.Replace("'", "''")));
+
+            if (_payrollFilterColumn.Length > 0 && _payrollFilterOp.Length > 0)
+                parts.Add(_payrollFilterOp);
+
+            try
+            {
+                _payrollView.RowFilter = string.Join(" AND ", parts);
+            }
+            catch (Exception)
+            {
+                // Некорректное значение — фильтр не применяем, таблица остаётся полной
+                _payrollView.RowFilter = parts.Count > 0 ? parts[0] : string.Empty;
+                _payrollFilterColumn = string.Empty;
+                _payrollFilterOp = string.Empty;
+                _payrollFilterCaption = string.Empty;
+            }
+
+            // Подпись на кнопке: видно, что таблица отфильтрована
+            if (_payrollFilterButton != null)
+            {
+                string caption = FilterCaption();
+                _payrollFilterButton.Content = caption.Length == 0
+                    ? Localization.T("payroll.filter")
+                    : string.Format("{0} · {1}", Localization.T("payroll.filter"), caption);
+                _payrollFilterButton.Style = (Style)Application.Current.Resources[
+                    _payrollFilterColumn.Length > 0 ? "PrimaryButton" : "OutlineButton"];
+            }
 
             UpdatePayrollFooter();
+        }
+
+        private bool IsNumericPayrollColumn(string field)
+        {
+            DataColumn column = FindColumn(_payrollResult, field);
+            if (column == null) return false;
+            return column.DataType == typeof(decimal) || column.DataType == typeof(int) ||
+                   column.DataType == typeof(double);
+        }
+
+        // Поле столбца по его подписи: подпись локализована, а фильтр
+        // работает с именем колонки таблицы.
+        private string ColumnField(DataGridColumn column)
+        {
+            DataGridTextColumn textColumn = column as DataGridTextColumn;
+            if (textColumn == null) return string.Empty;
+
+            System.Windows.Data.Binding binding = textColumn.Binding as System.Windows.Data.Binding;
+            if (binding == null) return string.Empty;
+
+            string path = binding.Path.Path;
+            if (string.IsNullOrEmpty(path)) return string.Empty;
+            return path.Trim('[', ']').Replace("\\]", "]");
+        }
+
+        private string ColumnTitle(string field)
+        {
+            if (_payrollGrid == null) return field;
+            foreach (DataGridColumn column in _payrollGrid.Columns)
+                if (ColumnField(column) == field)
+                    return column.Header == null ? field : column.Header.ToString();
+            return field;
+        }
+
+        // Имя столбца в таблице очищено от запятых («К выплате руб.»), поэтому
+        // сравниваем поля в одном виде — через SafeColumnName.
+        private static bool FieldIs(string field, string label)
+        {
+            return string.Equals(SafeColumnName(field), SafeColumnName(label),
+                StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Готовые фильтры для столбцов, где число мало о чём говорит
+        private static List<PayrollQuickFilter> PayrollQuickFilters(string field)
+        {
+            List<PayrollQuickFilter> list = new List<PayrollQuickFilter>();
+
+            if (FieldIs(field, "Ставка"))
+            {
+                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterFullRate"), "[Ставка] = 1"));
+                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterPartRate"), "[Ставка] < 1"));
+            }
+
+            if (FieldIs(field, "Б / О, дн."))
+                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterSick"),
+                    "[" + SafeColumnName(field).Replace("]", "\\]") + "] <> '—'"));
+
+            if (FieldIs(field, "К выплате, руб.") || FieldIs(field, "Аванс (1-я пол.), руб."))
+            {
+                string column = "[" + SafeColumnName(field).Replace("]", "\\]") + "]";
+                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterPositive"),
+                    string.Format("{0} > 0", column)));
+                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterZero"),
+                    string.Format("{0} = 0", column)));
+            }
+
+            if (FieldIs(field, "НДФЛ, руб.") || FieldIs(field, "ФСЗН, руб.") ||
+                FieldIs(field, "Профс., руб.") || FieldIs(field, "Вычет, руб."))
+            {
+                string column = "[" + SafeColumnName(field).Replace("]", "\\]") + "]";
+                list.Add(new PayrollQuickFilter(Localization.T("payroll.filterPositive"),
+                    string.Format("{0} > 0", column)));
+            }
+
+            return list;
+        }
+
+        // Готовый фильтр: подпись + выражение для RowFilter
+        private class PayrollQuickFilter
+        {
+            public readonly string Title;
+            public readonly string Expression;
+
+            public PayrollQuickFilter(string title, string expression)
+            {
+                Title = title;
+                Expression = expression;
+            }
         }
 
         private void UpdatePayrollFooter()
@@ -2363,22 +2693,30 @@ namespace PayrollClient.Views
             }
 
             int count = _payrollView.Count;
+            // Фильтр скрыл часть строк — говорим об этом прямо в итогах,
+            // иначе «Сотрудников: 3» при двадцати в таблице выглядит ошибкой.
+            string filtered = _payrollFilterColumn.Length > 0
+                ? string.Format(Localization.T("payroll.filterCount"), count, _payrollResult.Rows.Count)
+                : string.Empty;
 
             if (_payrollHalf == 1)
             {
                 decimal advance = 0m;
-                foreach (DataRowView view in _payrollView)
-                    advance += ParseNumber(GetCell(view.Row, "Аванс (1-я пол.), руб."));
+                foreach (DataRow row in _payrollResult.Rows)
+                    advance += ParseNumber(GetCell(row, "Аванс (1-я пол.), руб."));
 
-                lblFooter.Text = string.Format(Localization.T("payroll.totalsAdvance"),
+                string totalsAdvance = string.Format(Localization.T("payroll.totalsAdvance"),
                     count, advance.ToString("N2"));
+                if (filtered.Length > 0) totalsAdvance += "  |  " + filtered;
+                lblFooter.Text = totalsAdvance;
             }
             else
             {
+                // Итоги считаются по всему расчёту, а не по отфильтрованным
+                // строкам: фильтр не должен менять суммы к выплате.
                 decimal gross = 0m, tax = 0m, first = 0m, second = 0m, net = 0m;
-                foreach (DataRowView view in _payrollView)
+                foreach (DataRow row in _payrollResult.Rows)
                 {
-                    DataRow row = view.Row;
                     decimal basePay = ParseNumber(GetCell(row, "Оклад, руб."));
                     decimal bonus = ParseNumber(GetCell(row, "Надбавка, руб."));
                     decimal sick = ParseNumber(GetCell(row, "Б/О, руб."));
@@ -2391,10 +2729,33 @@ namespace PayrollClient.Views
                     net += ParseNumber(GetCell(row, "К выплате, руб."));
                 }
 
-                lblFooter.Text = string.Format(Localization.T("payroll.totalsFull"),
+                string totals = string.Format(Localization.T("payroll.totalsFull"),
                     count, gross.ToString("N2"), tax.ToString("N2"),
                     first.ToString("N2"), second.ToString("N2"), net.ToString("N2"));
+
+                // При фильтре по столбцу дописываем сумму именно по нему:
+                // так видно не только «сколько человек», но и «на какую сумму».
+                if (filtered.Length > 0) totals += "  |  " + filtered;
+                string extra = FilteredColumnTotal();
+                if (extra.Length > 0) totals += "  |  " + extra;
+
+                lblFooter.Text = totals;
             }
+        }
+
+        // Итог по столбцу, выбранному в фильтре. Для текстовых столбцов
+        // (кафедра, этап) суммы нет — возвращается пустая строка.
+        private string FilteredColumnTotal()
+        {
+            if (_payrollFilterColumn.Length == 0 || _payrollView == null) return string.Empty;
+            if (!IsNumericPayrollColumn(_payrollFilterColumn)) return string.Empty;
+
+            decimal sum = 0m;
+            foreach (DataRowView view in _payrollView)
+                sum += ParseNumber(GetCell(view.Row, _payrollFilterColumn));
+
+            return string.Format(Localization.T("payroll.filterTotal"),
+                ColumnTitle(_payrollFilterColumn), sum.ToString("N2"));
         }
 
         private void OnSavePayroll(object sender, RoutedEventArgs e)
@@ -2752,6 +3113,8 @@ namespace PayrollClient.Views
     // Небольшой помощник для названий кафедр (перенесён из старой дизайн-системы)
     public static class UiNames
     {
+        // Название кафедры без слова «кафедра» — базовая форма для справочника
+        // аббревиатур. Высоту полосы в таблице считает она же.
         public static string CleanDepartment(string rawName)
         {
             if (string.IsNullOrWhiteSpace(rawName)) return string.Empty;
