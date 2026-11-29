@@ -1670,7 +1670,7 @@ namespace PayrollClient.Views
 
             string path = binding.Path.Path;
             if (string.IsNullOrEmpty(path)) return string.Empty;
-            return path.Trim('[', ']').Replace("\]", "]");
+            return path.Trim('[', ']');
         }
 
         private static void OnGridLoadedForWheel(object sender, RoutedEventArgs e)
