@@ -113,6 +113,11 @@
     <Compile Include="Services\ButtonMetrics.cs" />
     <Compile Include="Services\ExcelTimesheetService.cs" />
     <Compile Include="Services\Localization.cs" />
+    <!-- Справочник аббревиатур кафедр общий с сервером: файл подключается
+         ссылкой, поэтому список названий ведётся в одном месте. -->
+    <Compile Include="..\PayrollServer\Logic\DepartmentAbbreviations.cs">
+      <Link>Services\DepartmentAbbreviations.cs</Link>
+    </Compile>
     <Compile Include="Views\LoginWindow.xaml.cs">
       <DependentUpon>LoginWindow.xaml</DependentUpon>
       <SubType>Code</SubType>

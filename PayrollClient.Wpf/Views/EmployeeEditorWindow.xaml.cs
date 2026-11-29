@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using Newtonsoft.Json;
 using PayrollClient.Network;
 using PayrollClient.Services;
+using PayrollServer.Logic;
 using Localization = PayrollClient.Services.Localization; // снимает конфликт с System.Windows.Localization
 
 namespace PayrollClient.Views
@@ -200,9 +201,12 @@ namespace PayrollClient.Views
                     if (_departments.Columns.Contains("DepartmentType") &&
                         Convert.ToInt32(row["DepartmentType"]) != departmentType) continue;
 
+                    // В списке — полное название и аббревиатура в скобках:
+                    // по аббревиатуре кафедра подписана на графиках.
+                    string departmentName = row["DepartmentName"].ToString();
                     cmbDepartments.Items.Add(new ComboBoxItem
                     {
-                        Content = row["DepartmentName"].ToString(),
+                        Content = DepartmentAbbreviations.WithAbbreviation(departmentName),
                         Tag = Convert.ToInt32(row["DepartmentID"])
                     });
                 }

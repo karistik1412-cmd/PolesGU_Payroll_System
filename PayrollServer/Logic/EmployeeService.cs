@@ -512,6 +512,10 @@ namespace PayrollServer.Logic
 
         public DataTable GetDepartments()
         {
+            // Справочник аббревиатур читается один раз за запуск: его можно
+            // дополнить в DepartmentAbbreviations.csv без пересборки.
+            DepartmentAbbreviationFile.EnsureLoaded();
+
             DataTable dt = new DataTable();
             using (var conn = DbConnection.GetInstance().GetConnection())
             {
