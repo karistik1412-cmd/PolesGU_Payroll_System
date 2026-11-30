@@ -184,20 +184,6 @@ class Builder:
         p = self.body(text, align=align, indent=indent)
         return p
 
-    def picture(self, path, width_cm=15.5):
-        """Абзац с рисунком по центру (схемы и диаграммы)."""
-        from docx.shared import Cm
-        from docx.enum.text import WD_ALIGN_PARAGRAPH
-        tmp = self.doc.add_paragraph()
-        tmp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        tmp.paragraph_format.first_line_indent = Cm(0)
-        tmp.paragraph_format.space_before = Pt(10)
-        tmp.paragraph_format.space_after = Pt(4)
-        tmp.add_run().add_picture(path, width=Cm(width_cm))
-        p = tmp._p
-        p.getparent().remove(p)
-        return p
-
     def caption(self, text):
         p = OxmlElement('w:p')
         ppr = self.t.get('cap_ppr')
