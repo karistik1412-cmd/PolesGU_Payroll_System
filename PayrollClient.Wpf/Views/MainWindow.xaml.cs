@@ -40,6 +40,7 @@ namespace PayrollClient.Views
         // --- Состояние экрана «Главная» ---
         private string _homeFooter = string.Empty;
 
+
         // Данные графиков — нужны для печати (на лист строятся копии)
         private List<BarItem> _deptChartData;
         // Полный список кафедр за месяц: из него строится список выбора и
@@ -1373,19 +1374,33 @@ namespace PayrollClient.Views
             inner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             inner.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // Шапка: подпись графика, а для графика часов — кнопка выбора сотрудников
+            // Шапка: подпись графика слева, кнопки выбора — справа в один ряд.
+            // Раньше все кнопки клались в одну и ту же колонку и накладывались
+            // друг на друга («Все кафедры» и «Месяцы: Ноябрь»).
             Grid header = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             TextBlock titleBlock = new TextBlock
             {
                 Text = title,
                 Style = (Style)Application.Current.Resources["CardTitle"],
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(titleBlock, 0);
             header.Children.Add(titleBlock);
+
+            // Кнопки справа: кафедра графика, затем месяцы или сотрудники
+            StackPanel headerButtons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(headerButtons, 2);
+            header.Children.Add(headerButtons);
 
             if (showDepartmentPicker)
             {
@@ -1396,12 +1411,12 @@ namespace PayrollClient.Views
                     FontSize = 11,
                     Height = 24,
                     Padding = new Thickness(8, 0, 8, 0),
+                    Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = Localization.T("chart.deptPickHint")
                 };
                 _deptButton.Click += OnPickChartDepartment;
-                Grid.SetColumn(_deptButton, 1);
-                header.Children.Add(_deptButton);
+                headerButtons.Children.Add(_deptButton);
             }
 
             if (showTrendDeptPicker)
@@ -1413,13 +1428,12 @@ namespace PayrollClient.Views
                     FontSize = 11,
                     Height = 24,
                     Padding = new Thickness(8, 0, 8, 0),
-                    Margin = new Thickness(0, 0, 8, 0),
+                    Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = Localization.T("chart.trendDeptHint")
                 };
                 _trendDeptButton.Click += OnPickTrendDepartment;
-                Grid.SetColumn(_trendDeptButton, 1);
-                header.Children.Add(_trendDeptButton);
+                headerButtons.Children.Add(_trendDeptButton);
             }
 
             if (showTrendPicker)
@@ -1431,12 +1445,12 @@ namespace PayrollClient.Views
                     FontSize = 11,
                     Height = 24,
                     Padding = new Thickness(8, 0, 8, 0),
+                    Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = Localization.T("chart.monthsHint")
                 };
                 _trendButton.Click += OnPickTrendMonths;
-                Grid.SetColumn(_trendButton, 1);
-                header.Children.Add(_trendButton);
+                headerButtons.Children.Add(_trendButton);
             }
 
             if (showEmployeePicker)
@@ -1448,13 +1462,13 @@ namespace PayrollClient.Views
                     FontSize = 11,
                     Height = 24,
                     Padding = new Thickness(8, 0, 8, 0),
+                    Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = Localization.T("chart.pickHintScope")
                 };
                 pick.Click += OnPickChartEmployees;
                 _hoursPickButton = pick;
-                Grid.SetColumn(pick, 1);
-                header.Children.Add(pick);
+                headerButtons.Children.Add(pick);
             }
 
             Grid.SetRow(header, 0);
@@ -3037,7 +3051,7 @@ namespace PayrollClient.Views
             Grid.SetRow(card, 1);
             pageHost.Children.Add(card);
 
-            TextBlock formulaHint = PayrollFormulaHint();
+            UIElement formulaHint = PayrollFormulaHint();
             Grid.SetRow(formulaHint, 2);
             pageHost.Children.Add(formulaHint);
 
@@ -3132,33 +3146,144 @@ namespace PayrollClient.Views
             }
         }
 
-        // Подсказка под таблицей расчёта — обычная серая приписка, как на
-        // «Главной». Никаких сворачиваний: формула и расшифровка всегда видны.
-        private TextBlock PayrollFormulaHint()
+        // Подсказка под таблицей расчёта. Показываем только саму формулу —
+        // крупно и по центру. Каждая величина в формуле кликабельна: щелчок
+        // раскрывает расшифровку именно её (оклад, надбавка, Б/О, НДФЛ, ФСЗН,
+        // профсоюз). Ниже, отдельной серой строкой, — пояснение про половины
+        // месяца.
+        private UIElement PayrollFormulaHint()
         {
-            List<string> lines = new List<string>();
-
-            // Первая строка — сама формула, дальше расшифровка каждой величины
-            if (_payrollHalf == 1)
-                lines.Add(Localization.T("payroll.formulaAdvance"));
-            else
-                lines.Add(Localization.T("payroll.formulaMonth"));
-
-            lines.Add(Localization.T("payroll.formulaBase"));
-            lines.Add(Localization.T("payroll.formulaBonus"));
-            lines.Add(Localization.T("payroll.formulaSick"));
-            lines.Add(Localization.T("payroll.formulaDeduct"));
-            lines.Add(Localization.T("payroll.formulaTax"));
-            lines.Add(Localization.T("payroll.formulaHalf"));
-
-            return new TextBlock
+            StackPanel body = new StackPanel
             {
-                Text = string.Join("\n", lines),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(4, 8, 4, 0)
+            };
+
+            StackPanel formula = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
+            if (_payrollHalf == 1)
+            {
+                AddFormulaPart(formula, Localization.T("payroll.partAdvance"), null, "payroll.detailAdvance");
+                AddFormulaSign(formula, " = 50% от (");
+                AddFormulaPart(formula, Localization.T("payroll.partNet"), null, "payroll.detailNet");
+                AddFormulaSign(formula, ")");
+            }
+            else
+            {
+                AddFormulaPart(formula, Localization.T("payroll.partNet"), null, "payroll.detailNet");
+                AddFormulaSign(formula, " = (");
+                AddFormulaPart(formula, Localization.T("payroll.partSalary"), null, "payroll.formulaBase");
+                AddFormulaSign(formula, " + ");
+                AddFormulaPart(formula, Localization.T("payroll.partBonus"), null, "payroll.formulaBonus");
+                AddFormulaSign(formula, " + ");
+                AddFormulaPart(formula, Localization.T("payroll.partSick"), null, "payroll.formulaSick");
+                AddFormulaSign(formula, ") − ");
+                AddFormulaPart(formula, Localization.T("payroll.partTax"), null, "payroll.formulaTax");
+                AddFormulaSign(formula, " − ");
+                AddFormulaPart(formula, Localization.T("payroll.partFszen"), null, "payroll.formulaFszen");
+                AddFormulaSign(formula, " − ");
+                AddFormulaPart(formula, Localization.T("payroll.partUnion"), null, "payroll.formulaUnion");
+            }
+
+            body.Children.Add(new TextBlock
+            {
+                Text = Localization.T("payroll.formulaCaption"),
+                Style = (Style)Application.Current.Resources["FieldLabel"],
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+            body.Children.Add(formula);
+
+            // Общее сведение про половины месяца — отдельно, ниже формулы
+            TextBlock halves = new TextBlock
+            {
+                Text = Localization.T("payroll.formulaHalf"),
                 Style = (Style)Application.Current.Resources["HintText"],
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(4, 6, 4, 0)
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 6, 0, 0)
             };
+            body.Children.Add(halves);
+
+            _formulaDetail = new TextBlock
+            {
+                Style = (Style)Application.Current.Resources["HintText"],
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 6, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            body.Children.Add(_formulaDetail);
+
+            return body;
         }
+
+        // Величина в формуле: подчёркнутая, с подсказкой. Щелчок раскрывает
+        // расшифровку прямо под формулой, повторный — прячет.
+        private void AddFormulaPart(Panel host, string text, string tooltipKey, string detailKey)
+        {
+            Hyperlink link = new Hyperlink(new Run(text))
+            {
+                Foreground = Res("PrimaryGreen"),
+                TextDecorations = TextDecorations.Underline,
+                ToolTip = detailKey == null ? null : Localization.T(detailKey)
+            };
+
+            if (detailKey != null)
+            {
+                string detail = Localization.T(detailKey);
+                link.Click += (s, e) =>
+                {
+                    // Одна и та же панель на все величины: открывается снизу
+                    ShowFormulaDetail(detail);
+                };
+            }
+
+            host.Children.Add(new TextBlock
+            {
+                Inlines = { link },
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+
+        private void AddFormulaSign(Panel host, string text)
+        {
+            host.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Res("TextPrimary"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+
+        // Расшифровка выбранной величины — под формулой
+        private void ShowFormulaDetail(string text)
+        {
+            if (_formulaDetail == null) return;
+
+            // Повторный щелчок по той же величине закрывает расшифровку
+            if (_formulaDetail.Visibility == Visibility.Visible &&
+                string.Equals(_formulaDetail.Text, text, StringComparison.Ordinal))
+            {
+                _formulaDetail.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _formulaDetail.Text = text;
+            _formulaDetail.Visibility = Visibility.Visible;
+        }
+
+        private TextBlock _formulaDetail;
 
         private ContextMenu BuildPayrollContextMenu()
         {
