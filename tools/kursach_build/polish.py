@@ -79,8 +79,9 @@ CH = {
 MARKER = re.compile(r'^\s*(?:[–—•·▪]\s*|\d{1,2}[.)]\s+)')
 
 TEXT_W = 16.5          # ширина полосы набора, см
-BODY_SIZE = 18         # кегль основного текста, пт
-TABLE_SIZE = 12        # кегль таблиц, пт
+BODY_SIZE = 14         # кегль основного текста, пт (как в исходнике и образце ПЗ)
+HEAD1_SIZE = 16        # кегль заголовков первого уровня (ГЛАВА N, ВВЕДЕНИЕ)
+TABLE_SIZE = 11        # кегль таблиц, пт
 CODE_SIZE = 9          # кегль листингов, пт
 
 
@@ -323,7 +324,7 @@ def font_everywhere(doc):
     """18 пт, Times New Roman, одинарный интервал — для основного текста."""
     for name, size, bold in (('Normal', BODY_SIZE, None),
                              ('List Paragraph', BODY_SIZE, None),
-                             ('Heading 1', BODY_SIZE, True),
+                             ('Heading 1', HEAD1_SIZE, True),
                              ('Heading 2', BODY_SIZE, True),
                              ('Heading 3', BODY_SIZE, True),
                              ('Caption', BODY_SIZE, None)):
@@ -364,7 +365,7 @@ def headings(doc):
             _set_spacing(p, before=240, after=240)
             for r in p.runs:
                 r.bold = True
-                _run_font(r, BODY_SIZE)
+                _run_font(r, HEAD1_SIZE)
         elif name in ('Heading 2', 'Heading 3'):
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
             p.paragraph_format.first_line_indent = Cm(1.25)

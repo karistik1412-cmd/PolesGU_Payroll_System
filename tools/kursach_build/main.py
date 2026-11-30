@@ -20,12 +20,17 @@ from docgen import Builder, load
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(ROOT, 'Курсач 3 курс Скриган Изменённое.docx')
-OUT = os.path.join(ROOT, 'Курсач 3 курс Скриган (новая редакция).docx')
+# неизменённая копия входа: сборка всегда идёт от неё, а результат — в SRC
+BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'base', 'source.docx')
+OUT = SRC      # результат пишется в тот же файл: правки идут в исходный документ
 FIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fig') + os.sep
 MEDIA = '/tmp/srcmedia/word/media'
 
 
 def main():
+    import shutil
+    if os.path.exists(BASE):
+        shutil.copy(BASE, SRC)
     doc = load()
     b = Builder(doc)
 
