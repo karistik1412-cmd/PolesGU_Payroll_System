@@ -101,6 +101,8 @@ namespace PayrollClient.Views
                     Content = Localization.T(key),
                     Style = (Style)Application.Current.Resources["AppCheckBox"]
                 });
+
+            UpdateBonusHint();
         }
 
         private void Defaults()
@@ -218,8 +220,25 @@ namespace PayrollClient.Views
                 : Localization.T("val.dept.unit");
         }
 
+        // Стаж редактируемого сотрудника — из него считается надбавка за стаж
+        private int _experienceYears;
+
+        // Подсказка под списком надбавок: процент за стаж ставится сам
+        private void UpdateBonusHint()
+        {
+            if (lblBonusesHint == null) return;
+
+            lblBonusesHint.Text = Localization.T("emp.bonusAuto",
+                _experienceYears, PayrollService.ExperienceBonusPercent(_experienceYears) * 100m);
+        }
+
         private void FillFromRow(DataRow row)
         {
+            _experienceYears = row.Table.Columns.Contains("Стаж, лет") && row["Стаж, лет"] != DBNull.Value
+                ? Convert.ToInt32(row["Стаж, лет"])
+                : 0;
+            UpdateBonusHint();
+
             txtFullName.Text = row["ФИО"] == DBNull.Value ? string.Empty : row["ФИО"].ToString();
 
             int positionId = row["PositionID"] == DBNull.Value ? 0 : Convert.ToInt32(row["PositionID"]);

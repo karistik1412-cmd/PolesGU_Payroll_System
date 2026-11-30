@@ -19,8 +19,16 @@ namespace PayrollServer.Models
         public decimal TotalUnion { get; set; }
         public decimal TotalNetSalary { get; set; }
 
+        // Удержания за месяц (штрафы, недостачи) — «антинадбавки»
+        public decimal TotalPenalty { get; set; }
+
         // 3. Динамика фонда зарплаты по месяцам выбранного года
         public DataTable MonthlyTrend { get; set; }
+
+        // 3а. Та же динамика, но с разбивкой по кафедрам: по ней третий график
+        //     показывает год только выбранной кафедры.
+        //     Колонки: Month, Кафедра, Начислено, КВыплате
+        public DataTable MonthlyTrendByDepartment { get; set; }
 
         // 4. Отработка часов (Факт / Норма) по сотрудникам из табеля
         public DataTable EmployeeHours { get; set; }

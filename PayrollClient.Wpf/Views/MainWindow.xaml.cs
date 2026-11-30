@@ -60,21 +60,31 @@ namespace PayrollClient.Views
         // Кнопка «Кафедра» в шапке первого графика
         private Button _deptButton;
 
-        // График 2 «Структура фонда»: полный набор долей и выбранные
-        // названия. Пустой список — показывать всё.
+        // Кнопка выбора сотрудников в шапке графика часов
+        private Button _hoursPickButton;
+
+        // График 2 «Структура фонда»: кольцо показывает сразу весь фонд,
+        // выбора состава здесь нет — доли всегда все.
         private DoughnutChart _structureChart;
         private List<SliceItem> _structureAll = new List<SliceItem>();
-        private List<string> _structureFilter = new List<string>();
-        private Button _structureButton;
-
-        // График 3 «Динамика за год»: какие месяцы подписывать суммой.
-        // Пустой список — только выбранный месяц.
-        private TrendChart _trendChart;
-        private List<int> _trendLabels = new List<int>();
-        private Button _trendButton;
         private List<SliceItem> _structureData;
-        private double[] _trendNet;
-        private double[] _trendGross;
+
+        // График 3 «Динамика за год».
+        //   _trendChart      — сам график;
+        //   _trendRows       — годовая динамика по кафедрам (для выбора кафедры);
+        //   _trendAllGross   — весь год по всем кафедрам (для «Все кафедры»);
+        //   _trendLabels     — какие месяцы подписывать суммой; пусто — только
+        //                      выбранный месяц.
+        private TrendChart _trendChart;
+        private DataTable _trendRows;
+        private double[] _trendAllNet = new double[12];
+        private double[] _trendAllGross = new double[12];
+        private string _trendDeptFilter = string.Empty;
+        private List<int> _trendLabels = new List<int>();
+        private Button _trendDeptButton;
+        private Button _trendButton;
+        private double[] _trendNet = new double[12];
+        private double[] _trendGross = new double[12];
 
         // График отработки часов и данные для него (нужны для выбора сотрудников)
         private HoursChart _hoursChart;
@@ -551,10 +561,12 @@ namespace PayrollClient.Views
 
             Border card1 = CreateChartCard(Localization.T("chart.title1"), deptChart,
                                            showEmployeePicker: false, showDepartmentPicker: true);
-            Border card2 = CreateChartCard(Localization.T("chart.title2"), structureChart,
-                                           showStructurePicker: true);
+            // У кольца (график 2) выбора нет: структура фонда всегда показана
+            // целиком. У динамики (график 3) в шапке две кнопки — кафедра
+            // и месяцы, как у первого графика.
+            Border card2 = CreateChartCard(Localization.T("chart.title2"), structureChart);
             Border card3 = CreateChartCard(Localization.T("chart.title3"), trendChart,
-                                           showTrendPicker: true);
+                                           showTrendDeptPicker: true, showTrendPicker: true);
             Border card4 = CreateChartCard(Localization.T("chart.title4"), hoursChart,
                                            showEmployeePicker: true);
 
@@ -900,9 +912,25 @@ namespace PayrollClient.Views
             ApplyHoursFilter();
         }
 
+        // Подпись кнопки выбора сотрудников сразу показывает, из кого выбираем:
+        // при выбранной кафедре — только её сотрудники.
+        private string EmployeePickerCaption()
+        {
+            if (_deptFilter.Length == 0) return Localization.T("chart.pick");
+
+            return string.Format("{0}: {1}", Localization.T("chart.pick"), _deptFilter);
+        }
+
+        private void RefreshEmployeePickerCaption()
+        {
+            if (_hoursPickButton != null) _hoursPickButton.Content = EmployeePickerCaption();
+        }
+
         // Перерисовывает график часов с учётом выбранной кафедры и сотрудников
         private void ApplyHoursFilter()
         {
+            RefreshEmployeePickerCaption();
+
             if (_hoursChart == null) return;
 
             List<BarItem> source = HoursSource();
@@ -995,154 +1023,15 @@ namespace PayrollClient.Views
             ApplyHoursFilter();
         }
 
-        // =====================================================================
-        //  График 2: состав кольцевой диаграммы
-        // =====================================================================
-        private void OnPickStructureSlices(object sender, RoutedEventArgs e)
-        {
-            List<SliceItem> all = _structureAll ?? new List<SliceItem>();
-            if (all.Count == 0)
-            {
-                MessageBox.Show(Localization.T("chart.emptyMonth"), Localization.T("common.attention"),
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            ContextMenu menu = new ContextMenu();
-
-            MenuItem allItem = new MenuItem
-            {
-                Header = Localization.T("chart.compositionAll"),
-                Padding = new Thickness(10, 4, 16, 4),
-                FontWeight = _structureFilter.Count == 0 ? FontWeights.SemiBold : FontWeights.Normal
-            };
-            allItem.Click += (s, ev) => SetStructureFilter(new List<string>());
-            menu.Items.Add(allItem);
-
-            MenuItem choose = new MenuItem
-            {
-                Header = Localization.T("chart.compositionPick"),
-                Padding = new Thickness(10, 4, 16, 4)
-            };
-            choose.Click += (s, ev) => PickStructureFromDialog();
-            menu.Items.Add(choose);
-
-            menu.Items.Add(new Separator());
-
-            // Каждая доля по отдельности: отметили — на графике только она,
-            // поэтому её легко рассмотреть и подписать.
-            foreach (SliceItem slice in all)
-            {
-                string name = slice.Name;
-                MenuItem entry = new MenuItem
-                {
-                    Header = string.Format("{0}  —  {1} р.", name, slice.Amount.ToString("N2")),
-                    Padding = new Thickness(10, 4, 16, 4),
-                    FontWeight = _structureFilter.Count == 1 &&
-                                 string.Equals(_structureFilter[0], name, StringComparison.OrdinalIgnoreCase)
-                        ? FontWeights.SemiBold : FontWeights.Normal
-                };
-                entry.Click += (s, ev) => SetStructureFilter(new List<string> { name });
-                menu.Items.Add(entry);
-            }
-
-            Button button = sender as Button;
-            menu.PlacementTarget = (UIElement)button ?? (UIElement)_structureChart;
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-            menu.IsOpen = true;
-        }
-
-        // Диалог с флажками — когда нужно отметить произвольный набор долей
-        private void PickStructureFromDialog()
-        {
-            List<string> names = _structureAll.Select(s => s.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
-
-            ChartValuePickerWindow picker = new ChartValuePickerWindow(
-                Localization.T("chart.compositionPick"),
-                Localization.T("chart.compositionHint"), names, _structureFilter);
-            picker.Owner = this;
-            if (picker.ShowDialog() != true) return;
-
-            SetStructureFilter(picker.SelectedValues ?? new List<string>());
-        }
-
-        private void SetStructureFilter(List<string> names)
-        {
-            _structureFilter = names ?? new List<string>();
-            ApplyStructureFilter();
-        }
-
-        // Кольцо: одна доля, несколько долей или всё вместе
-        private void ApplyStructureFilter()
+        // График 2 «Структура фонда» показывает фонд целиком: все доли всегда
+        // на месте, отдельного выбора состава здесь нет.
+        private void ApplyStructureData()
         {
             if (_structureChart == null) return;
 
             List<SliceItem> all = _structureAll ?? new List<SliceItem>();
-            if (all.Count == 0) return;
-
-            List<SliceItem> shown;
-            if (_structureFilter.Count == 0)
-            {
-                shown = all;
-            }
-            else
-            {
-                HashSet<string> allowed = new HashSet<string>(_structureFilter, StringComparer.OrdinalIgnoreCase);
-                shown = all.Where(x => allowed.Contains(x.Name ?? string.Empty)).ToList();
-                if (shown.Count == 0) shown = all;
-            }
-
-            // Подписи: у одной доли — название и сумма, у нескольких — сводный
-            // сегмент «выбрано N» рядом с остатком.
-            bool single = shown.Count == 1 && _structureFilter.Count == 1;
-            List<SliceItem> drawn = new List<SliceItem>();
-
-            if (single)
-            {
-                SliceItem only = shown[0];
-                drawn.Add(new SliceItem
-                {
-                    Name = only.Name,
-                    Amount = only.Amount,
-                    Fill = only.Fill,
-                    Tooltip = only.Tooltip,
-                    Label = string.Format("{0}\n{1} р.", ShortenSliceName(only.Name), only.Amount.ToString("N0"))
-                });
-            }
-            else
-            {
-                foreach (SliceItem item in shown)
-                {
-                    drawn.Add(new SliceItem
-                    {
-                        Name = item.Name,
-                        Amount = item.Amount,
-                        Fill = item.Fill,
-                        Tooltip = item.Tooltip
-                    });
-                }
-            }
-
-            _structureData = drawn;
-            _structureChart.SetData(drawn);
-
-            if (_structureButton != null)
-            {
-                _structureButton.Content = _structureFilter.Count == 0
-                    ? Localization.T("chart.compositionAll")
-                    : _structureFilter.Count == 1
-                        ? string.Format("{0}: {1}", Localization.T("chart.composition"),
-                            ShortenSliceName(_structureFilter[0]))
-                        : string.Format("{0}: {1}", Localization.T("chart.compositionPick"),
-                            _structureFilter.Count);
-            }
-        }
-
-        // Длинные названия долей не помещаются на сегменте кольца
-        private static string ShortenSliceName(string name)
-        {
-            if (string.IsNullOrEmpty(name)) return string.Empty;
-            return name.Length <= 12 ? name : name.Substring(0, 11) + "…";
+            _structureData = all;
+            _structureChart.SetData(all);
         }
 
         // =====================================================================
@@ -1238,6 +1127,175 @@ namespace PayrollClient.Views
             return months.Count == 0 ? new List<int> { _selectedMonth } : months;
         }
 
+        // ---------------------------------------------------------------------
+        //  Кафедра на графике динамики
+        // ---------------------------------------------------------------------
+
+        // Кафедры, которые есть в годовой динамике, — по алфавиту.
+        private List<string> TrendDepartments()
+        {
+            List<string> names = new List<string>();
+            if (_trendRows == null) return names;
+
+            DataColumn column = FindColumn(_trendRows, "Кафедра");
+            if (column == null) return names;
+
+            foreach (DataRow row in _trendRows.Rows)
+            {
+                if (row[column] == DBNull.Value) continue;
+                string name = DepartmentAbbreviations.ShortLabel(
+                    UiNames.CleanDepartment(row[column].ToString()));
+                if (!string.IsNullOrWhiteSpace(name) &&
+                    !names.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
+                    names.Add(name);
+            }
+
+            names.Sort(StringComparer.CurrentCulture);
+            return names;
+        }
+
+        // Суммы за год: по всем кафедрам или только по выбранной
+        private void TrendTotals(bool allDepartments, out double[] net, out double[] gross)
+        {
+            net = new double[12];
+            gross = new double[12];
+
+            if (allDepartments || _trendDeptFilter.Length == 0 || _trendRows == null)
+            {
+                Array.Copy(_trendAllNet, net, 12);
+                Array.Copy(_trendAllGross, gross, 12);
+                return;
+            }
+
+            DataColumn deptColumn = FindColumn(_trendRows, "Кафедра");
+            if (deptColumn == null) return;
+
+            foreach (DataRow row in _trendRows.Rows)
+            {
+                if (row[deptColumn] == DBNull.Value) continue;
+                string dept = DepartmentAbbreviations.ShortLabel(
+                    UiNames.CleanDepartment(row[deptColumn].ToString()));
+                if (!string.Equals(dept, _trendDeptFilter, StringComparison.OrdinalIgnoreCase)) continue;
+
+                int m = row.Table.Columns.Contains("Month") && row["Month"] != DBNull.Value
+                    ? Convert.ToInt32(row["Month"])
+                    : 0;
+                if (m < 1 || m > 12) continue;
+
+                gross[m - 1] += ReadDouble(row, "Начислено");
+                net[m - 1] += ReadDouble(row, "КВыплате");
+            }
+        }
+
+        // Перерисовывает динамику под выбранную кафедру. Линии всегда по
+        // выбранной кафедре, а подписи сумм — либо по ней же, либо, если
+        // кафедра не выбрана, по всем кафедрам вместе.
+        private void ApplyTrendDepartment()
+        {
+            if (_trendChart == null) return;
+
+            // Выбранной кафедры могло не остаться в данных за год
+            if (_trendDeptFilter.Length > 0 &&
+                !TrendDepartments().Any(d => string.Equals(d, _trendDeptFilter, StringComparison.OrdinalIgnoreCase)))
+                _trendDeptFilter = string.Empty;
+
+            double[] net, gross;
+            TrendTotals(allDepartments: _trendDeptFilter.Length == 0, out net, out gross);
+
+            _trendNet = net;
+            _trendGross = gross;
+            ApplyTrendLabels();
+
+            if (_trendDeptButton != null)
+            {
+                _trendDeptButton.Content = _trendDeptFilter.Length == 0
+                    ? Localization.T("chart.deptAll")
+                    : string.Format("{0}: {1}", Localization.T("chart.deptPick"), _trendDeptFilter);
+            }
+        }
+
+        // Меню выбора кафедры у графика динамики — устроено как у первого графика
+        private void OnPickTrendDepartment(object sender, RoutedEventArgs e)
+        {
+            List<string> departments = TrendDepartments();
+            if (departments.Count == 0)
+            {
+                MessageBox.Show(Localization.T("chart.emptyYear"), Localization.T("common.attention"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            ContextMenu menu = new ContextMenu();
+
+            MenuItem all = new MenuItem
+            {
+                Header = Localization.T("chart.deptAll"),
+                Padding = new Thickness(10, 4, 16, 4),
+                FontWeight = _trendDeptFilter.Length == 0 ? FontWeights.SemiBold : FontWeights.Normal
+            };
+            all.Click += (s, ev) => SetTrendDepartment(string.Empty);
+            menu.Items.Add(all);
+            menu.Items.Add(new Separator());
+
+            foreach (string name in departments)
+            {
+                double[] net, gross;
+                TrendTotalsForDepartment(name, out net, out gross);
+
+                string label = name;
+                MenuItem entry = new MenuItem
+                {
+                    Header = string.Format("{0}  —  {1} р.", label, gross.Sum().ToString("N2")),
+                    Padding = new Thickness(10, 4, 16, 4),
+                    FontWeight = string.Equals(name, _trendDeptFilter, StringComparison.OrdinalIgnoreCase)
+                        ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                entry.Click += (s, ev) => SetTrendDepartment(label);
+                menu.Items.Add(entry);
+            }
+
+            Button button = sender as Button;
+            menu.PlacementTarget = (UIElement)button ?? (UIElement)_trendChart;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        // Суммы за год по одной кафедре — для пунктов меню
+        private void TrendTotalsForDepartment(string department, out double[] net, out double[] gross)
+        {
+            net = new double[12];
+            gross = new double[12];
+
+            if (_trendRows == null) return;
+            DataColumn deptColumn = FindColumn(_trendRows, "Кафедра");
+            if (deptColumn == null) return;
+
+            foreach (DataRow row in _trendRows.Rows)
+            {
+                if (row[deptColumn] == DBNull.Value) continue;
+                string dept = DepartmentAbbreviations.ShortLabel(
+                    UiNames.CleanDepartment(row[deptColumn].ToString()));
+                if (!string.Equals(dept, department, StringComparison.OrdinalIgnoreCase)) continue;
+
+                int m = row.Table.Columns.Contains("Month") && row["Month"] != DBNull.Value
+                    ? Convert.ToInt32(row["Month"])
+                    : 0;
+                if (m < 1 || m > 12) continue;
+
+                gross[m - 1] += ReadDouble(row, "Начислено");
+                net[m - 1] += ReadDouble(row, "КВыплате");
+            }
+        }
+
+        private void SetTrendDepartment(string department)
+        {
+            string next = department ?? string.Empty;
+            if (string.Equals(next, _trendDeptFilter, StringComparison.OrdinalIgnoreCase)) return;
+
+            _trendDeptFilter = next;
+            ApplyTrendDepartment();
+        }
+
         private void ApplyTrendLabels()
         {
             if (_trendChart == null) return;
@@ -1262,6 +1320,15 @@ namespace PayrollClient.Views
                         Localization.T("month." + _trendLabels[0]));
                 else
                     caption = string.Format("{0}: {1}", Localization.T("chart.monthsCount"), _trendLabels.Count);
+
+                // Чьи это суммы: при выбранной кафедре линии и подписи только
+                // по ней, иначе — по всем кафедрам вместе.
+                string scope = _trendDeptFilter.Length == 0
+                    ? Localization.T("chart.deptAll")
+                    : _trendDeptFilter;
+                if (caption.IndexOf(scope, StringComparison.OrdinalIgnoreCase) < 0)
+                    caption = string.Format("{0} · {1}", scope, caption);
+
                 _trendButton.Content = caption;
             }
         }
@@ -1293,8 +1360,8 @@ namespace PayrollClient.Views
         // место. Высоту задаём явно — StackPanel не растягивает дочерние элементы,
         // из-за чего Canvas получал нулевую высоту и ничего не рисовал.
         private Border CreateChartCard(string title, FrameworkElement chart, bool showEmployeePicker = false,
-                                       bool showDepartmentPicker = false, bool showStructurePicker = false,
-                                       bool showTrendPicker = false)
+                                       bool showDepartmentPicker = false, bool showTrendPicker = false,
+                                       bool showTrendDeptPicker = false)
         {
             Border card = new Border
             {
@@ -1337,21 +1404,22 @@ namespace PayrollClient.Views
                 header.Children.Add(_deptButton);
             }
 
-            if (showStructurePicker)
+            if (showTrendDeptPicker)
             {
-                _structureButton = new Button
+                _trendDeptButton = new Button
                 {
-                    Content = Localization.T("chart.compositionAll"),
+                    Content = Localization.T("chart.deptAll"),
                     Style = (Style)Application.Current.Resources["GhostButton"],
                     FontSize = 11,
                     Height = 24,
                     Padding = new Thickness(8, 0, 8, 0),
+                    Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = Localization.T("chart.compositionHint")
+                    ToolTip = Localization.T("chart.trendDeptHint")
                 };
-                _structureButton.Click += OnPickStructureSlices;
-                Grid.SetColumn(_structureButton, 1);
-                header.Children.Add(_structureButton);
+                _trendDeptButton.Click += OnPickTrendDepartment;
+                Grid.SetColumn(_trendDeptButton, 1);
+                header.Children.Add(_trendDeptButton);
             }
 
             if (showTrendPicker)
@@ -1375,14 +1443,16 @@ namespace PayrollClient.Views
             {
                 Button pick = new Button
                 {
-                    Content = Localization.T("chart.pick"),
+                    Content = EmployeePickerCaption(),
                     Style = (Style)Application.Current.Resources["GhostButton"],
                     FontSize = 11,
                     Height = 24,
                     Padding = new Thickness(8, 0, 8, 0),
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = Localization.T("chart.pickHintScope")
                 };
                 pick.Click += OnPickChartEmployees;
+                _hoursPickButton = pick;
                 Grid.SetColumn(pick, 1);
                 header.Children.Add(pick);
             }
@@ -1497,6 +1567,8 @@ namespace PayrollClient.Views
 
                 // График 2: структура фонда
                 decimal grossTotal = data.TotalBaseSalary + data.TotalBonus + data.TotalSickVacationPay;
+                // Кольцо собирает «начислено = к выплате + налоги + взносы +
+                // удержания», поэтому доли складываются в начисленный фонд.
                 List<SliceItem> slices = new List<SliceItem>();
                 if (grossTotal > 0)
                 {
@@ -1530,36 +1602,48 @@ namespace PayrollClient.Views
                         Tooltip = string.Format("Профсоюз (1%): {0} р.", data.TotalUnion.ToString("N2"))
                     });
                 }
+
+                // Удержания (штрафы, недостачи) — «антинадбавка»: кольцо
+                // показывает её отдельной долей, иначе суммы на графике не
+                // сходятся с таблицей расчёта.
+                if (data.TotalPenalty > 0m)
+                {
+                    slices.Add(new SliceItem
+                    {
+                        Name = Localization.T("chart.legendPenalty"),
+                        Amount = (double)data.TotalPenalty,
+                        Fill = Res("ChartMuted"),
+                        Tooltip = string.Format("{0}: {1} р.", Localization.T("chart.legendPenalty"),
+                            data.TotalPenalty.ToString("N2"))
+                    });
+                }
                 _structureAll = slices;
                 _structureChart = structureChart;
-
-                // Ранее выбранные доли могли исчезнуть (другие данные) —
-                // тогда снова показываем всё.
-                if (_structureFilter.Count > 0 &&
-                    !slices.Any(x => _structureFilter.Any(n =>
-                        string.Equals(n, x.Name, StringComparison.OrdinalIgnoreCase))))
-                    _structureFilter = new List<string>();
-
-                ApplyStructureFilter();
+                ApplyStructureData();
                 if (slices.Count == 0) structureChart.ShowEmpty(Localization.T("chart.emptyMonth"));
 
-                // График 3: годовая динамика
-                double[] netByMonth = new double[12];
-                double[] grossByMonth = new double[12];
-                if (data.MonthlyTrend != null)
+                // График 3: годовая динамика.
+                // Строки по месяцам и кафедрам нужны кнопке «Кафедра»: при
+                // выборе кафедры линии пересчитываются только по её людям.
+                _trendRows = data.MonthlyTrendByDepartment ?? new DataTable();
+                Array.Clear(_trendAllNet, 0, _trendAllNet.Length);
+                Array.Clear(_trendAllGross, 0, _trendAllGross.Length);
+
+                if (data.MonthlyTrendByDepartment != null)
                 {
-                    foreach (DataRow row in data.MonthlyTrend.Rows)
+                    foreach (DataRow row in data.MonthlyTrendByDepartment.Rows)
                     {
-                        int m = Convert.ToInt32(row["Month"]);
+                        int m = row.Table.Columns.Contains("Month") && row["Month"] != DBNull.Value
+                            ? Convert.ToInt32(row["Month"])
+                            : 0;
                         if (m < 1 || m > 12) continue;
-                        grossByMonth[m - 1] = ReadDouble(row, "Начислено");
-                        netByMonth[m - 1] = ReadDouble(row, "КВыплате");
+                        _trendAllGross[m - 1] += ReadDouble(row, "Начислено");
+                        _trendAllNet[m - 1] += ReadDouble(row, "КВыплате");
                     }
                 }
-                _trendNet = netByMonth;
-                _trendGross = grossByMonth;
+
                 _trendChart = trendChart;
-                ApplyTrendLabels();
+                ApplyTrendDepartment();
 
                 // График 4: отработанные часы
                 List<BarItem> hours = new List<BarItem>();
@@ -1615,7 +1699,7 @@ namespace PayrollClient.Views
                         periodLabel,
                         deptCount,
                         grossTotal.ToString("N2"),
-                        (data.TotalTax + data.TotalFszen + data.TotalUnion).ToString("N2"),
+                        (data.TotalTax + data.TotalFszen + data.TotalUnion + data.TotalPenalty).ToString("N2"),
                         data.TotalNetSalary.ToString("N2"),
                         avgNet.ToString("N2"));
                 }
@@ -2055,7 +2139,8 @@ namespace PayrollClient.Views
         // Колесо мыши над таблицей прокручивает строки.
         // Обработчик ставится один раз на загруженную таблицу: раньше он
         // подписывался повторно, и прокрутка «дёргалась».
-        // Экран с таблицей во всю высоту.
+        // Экран с таблицей во всю высоту. hasFooter — под таблицей есть ещё
+        // полоса (например, формула расчёта).
         //
         // pageHost — это Grid с одной строкой, и её высота равна высоте
         // содержимого. Таблица внутри такой строки растягивалась по всем своим
@@ -2063,13 +2148,15 @@ namespace PayrollClient.Views
         // работали, хотя на «Расчёте зарплаты» (там строка задана как «*»)
         // всё листалось. Поэтому табличным экранам задаём явные строки:
         // верхняя часть по содержимому, таблица — на всё оставшееся место.
-        private void PrepareTableHost(bool hasHeader)
+        private void PrepareTableHost(bool hasHeader, bool hasFooter = false)
         {
             pageHost.Children.Clear();
             pageHost.RowDefinitions.Clear();
             if (hasHeader)
                 pageHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             pageHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            if (hasFooter)
+                pageHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         }
 
         // Карточка с таблицей: занимает последнюю строку pageHost
@@ -2569,7 +2656,7 @@ namespace PayrollClient.Views
                 NormalizeColumnNames(_timesheet, "timesheet");
                 NormalizeDataTypes(_timesheet,
                     new[] { "Отработано, дн.", "Норма, дн.", "Отработано, ч.", "Норма, ч.",
-                            "Больничный (Б), дн.", "Отпуск (О), дн.", "Rate" }, null);
+                            "Больничный (Б), дн.", "Отпуск (О), дн.", "Удержание, руб.", "Rate" }, null);
                 _timesheetView = _timesheet == null ? null : _timesheet.DefaultView;
                 grid.ItemsSource = _timesheetView;
                 ApplyTimesheetFilter();
@@ -2590,7 +2677,34 @@ namespace PayrollClient.Views
             AddColumn(grid, "Норма, ч.", 0.8, converter: "Number", numeric: true);
             AddColumn(grid, "Больничный (Б), дн.", 0.9, converter: "Number", numeric: true);
             AddColumn(grid, "Отпуск (О), дн.", 0.9, converter: "Number", numeric: true);
+
+            // «Антинадбавка»: удержание вводится руками прямо в табеле и
+            // уменьшает сумму к выплате. Столбец редактируемый — остальные
+            // остаются только для чтения, как и было.
+            AddEditableColumn(grid, "Удержание, руб.", 0.9);
+
             AddColumn(grid, "Статус", 1.1, useTerm: true);
+        }
+
+        // Числовой столбец, который можно править мышью и с клавиатуры
+        private static void AddEditableColumn(DataGrid grid, string field, double width)
+        {
+            System.Windows.Data.Binding binding =
+                new System.Windows.Data.Binding("[" + SafeColumnName(field) + "]");
+            binding.Converter = (System.Windows.Data.IValueConverter)Application.Current.Resources["Money"];
+            binding.Mode = System.Windows.Data.BindingMode.TwoWay;
+            binding.UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.LostFocus;
+
+            DataGridTextColumn column = new DataGridTextColumn
+            {
+                Header = Localization.T("col." + field),
+                Binding = binding,
+                Width = new DataGridLength(width, DataGridLengthUnitType.Star),
+                ElementStyle = NumericStyle(),
+                IsReadOnly = false
+            };
+
+            grid.Columns.Add(column);
         }
 
         private ContextMenu BuildTimesheetContextMenu()
@@ -2634,6 +2748,7 @@ namespace PayrollClient.Views
             decimal hours = 0m;
             int sick = 0;
             int vacation = 0;
+            decimal penalty = 0m;
 
             foreach (DataRowView view in _timesheetView)
             {
@@ -2643,6 +2758,7 @@ namespace PayrollClient.Views
                 hours += ParseNumber(GetCell(row, "Отработано, ч."));
                 sick += (int)ParseNumber(GetCell(row, "Больничный (Б), дн."));
                 vacation += (int)ParseNumber(GetCell(row, "Отпуск (О), дн."));
+                penalty += ParseNumber(GetCell(row, "Удержание, руб."));
             }
 
             lblFooter.Text = string.Format(
@@ -2651,7 +2767,10 @@ namespace PayrollClient.Views
                 Localization.T("ts.days"), days, normDays,
                 Localization.T("ts.hours"), hours,
                 Localization.T("ts.sick"), sick,
-                Localization.T("ts.vacation"), vacation);
+                Localization.T("ts.vacation"), vacation) +
+                (penalty > 0m
+                    ? string.Format("  |  {0}: {1}", Localization.T("ts.penalty"), penalty.ToString("N2"))
+                    : string.Empty);
         }
 
         private static object GetCell(DataRow row, string column)
@@ -2764,7 +2883,8 @@ namespace PayrollClient.Views
                         NormHours = ParseNumber(GetCell(row, "Норма, ч.")),
                         HasHours = true,
                         SickDays = (int)ParseNumber(GetCell(row, "Больничный (Б), дн.")),
-                        VacationDays = (int)ParseNumber(GetCell(row, "Отпуск (О), дн."))
+                        VacationDays = (int)ParseNumber(GetCell(row, "Отпуск (О), дн.")),
+                        PenaltyAmount = ParseNumber(GetCell(row, "Удержание, руб."))
                     });
                 }
 
@@ -2851,7 +2971,7 @@ namespace PayrollClient.Views
             AddAction(Localization.T("payroll.payslip"), "OutlineButton", OnPayslipPayroll);
             AddAction(Localization.T("common.refresh"), "OutlineButton", (s, e) => LoadPayroll());
 
-            PrepareTableHost(hasHeader: true);
+            PrepareTableHost(hasHeader: true, hasFooter: true);
 
             // --- Выбор этапа выплаты ---
             Border stageCard = new Border
@@ -2911,7 +3031,14 @@ namespace PayrollClient.Views
             BuildPayrollColumns(grid);
             grid.ContextMenu = BuildPayrollContextMenu();
             card.Child = grid;
-            PlaceTableCard(card);
+
+            // Таблица — средняя строка, под ней строка с формулой
+            Grid.SetRow(card, 1);
+            pageHost.Children.Add(card);
+
+            Border formulaStrip = PayrollFormulaStrip();
+            Grid.SetRow(formulaStrip, 2);
+            pageHost.Children.Add(formulaStrip);
 
             // Расчёт выполняется сразу при входе в раздел и при любой смене
             // периода или этапа: таблица никогда не остаётся пустой, а данные
@@ -2993,6 +3120,7 @@ namespace PayrollClient.Views
                 AddColumn(grid, "Оклад, руб.", 0.85, numeric: true);
                 AddColumn(grid, "Надбавка, руб.", 0.8, numeric: true);
                 AddColumn(grid, "Б/О, руб.", 0.7, numeric: true);
+                AddColumn(grid, "Удержание, руб.", 0.75, numeric: true);
                 AddColumn(grid, "Вычет, руб.", 0.7, numeric: true);
                 AddColumn(grid, "НДФЛ, руб.", 0.7, numeric: true);
                 AddColumn(grid, "ФСЗН, руб.", 0.7, numeric: true);
@@ -3001,6 +3129,104 @@ namespace PayrollClient.Views
                 AddColumn(grid, "2-я пол., руб.", 0.8, numeric: true);
                 AddColumn(grid, "К выплате, руб.", 0.9, numeric: true);
             }
+        }
+
+        // Полоса под таблицей расчёта: формула, по которой получены суммы.
+        // Свёрнута в одну строку, чтобы не отнимать место у таблицы; щелчок
+        // по стрелке раскрывает подробности с расшифровкой каждой величины.
+        private Border PayrollFormulaStrip()
+        {
+            Border strip = new Border
+            {
+                Style = (Style)Application.Current.Resources["CardTight"],
+                Padding = new Thickness(14, 8, 14, 8),
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+
+            StackPanel body = new StackPanel();
+
+            DockPanel head = new DockPanel();
+            TextBlock caption = new TextBlock
+            {
+                Text = Localization.T("payroll.formulaCaption"),
+                Style = (Style)Application.Current.Resources["FieldLabel"],
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(caption, Dock.Left);
+            head.Children.Add(caption);
+
+            TextBlock summary = new TextBlock
+            {
+                Text = PayrollFormulaText(),
+                Style = (Style)Application.Current.Resources["HintText"],
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0)
+            };
+            head.Children.Add(summary);
+            body.Children.Add(head);
+
+            StackPanel details = new StackPanel { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+            foreach (string line in PayrollFormulaDetails())
+                details.Children.Add(new TextBlock
+                {
+                    Text = line,
+                    Style = (Style)Application.Current.Resources["HintText"],
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 1, 0, 1)
+                });
+            body.Children.Add(details);
+
+            Button toggle = new Button
+            {
+                Content = "▾",
+                Style = (Style)Application.Current.Resources["GhostButton"],
+                FontSize = 11,
+                Height = 22,
+                Width = 26,
+                Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                ToolTip = Localization.T("payroll.formulaToggle")
+            };
+            toggle.Click += (s, e) =>
+            {
+                bool open = details.Visibility != Visibility.Visible;
+                details.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                toggle.Content = open ? "▴" : "▾";
+            };
+
+            Grid layout = new Grid();
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            layout.Children.Add(body);
+            Grid.SetColumn(toggle, 1);
+            layout.Children.Add(toggle);
+            strip.Child = layout;
+
+            return strip;
+        }
+
+        // Формула одной строкой: подставьте числа из строки таблицы и
+        // получите ту же сумму к выплате.
+        private string PayrollFormulaText()
+        {
+            if (_payrollHalf == 1)
+                return Localization.T("payroll.formulaAdvance");
+
+            return Localization.T("payroll.formulaMonth");
+        }
+
+        // Подробная расшифровка шагов расчёта со ставками и порогами
+        private List<string> PayrollFormulaDetails()
+        {
+            List<string> lines = new List<string>();
+            lines.Add(Localization.T("payroll.formulaBase"));
+            lines.Add(Localization.T("payroll.formulaBonus"));
+            lines.Add(Localization.T("payroll.formulaSick"));
+            lines.Add(Localization.T("payroll.formulaDeduct"));
+            lines.Add(Localization.T("payroll.formulaTax"));
+            lines.Add(Localization.T("payroll.formulaHalf"));
+            return lines;
         }
 
         private ContextMenu BuildPayrollContextMenu()
@@ -3034,7 +3260,7 @@ namespace PayrollClient.Views
                 NormalizeColumnNames(_payrollResult, "payroll");
                 NormalizeDataTypes(_payrollResult,
                     new[] { "Оклад (50%), руб.", "Надбавка (50%), руб.", "Аванс (1-я пол.), руб.",
-                            "Оклад, руб.", "Надбавка, руб.", "Б/О, руб.", "Вычет, руб.",
+                            "Оклад, руб.", "Надбавка, руб.", "Б/О, руб.", "Удержание, руб.", "Вычет, руб.",
                             "НДФЛ, руб.", "ФСЗН, руб.", "Профс., руб.",
                             "1-я пол., руб.", "2-я пол., руб.", "К выплате, руб." },
                     new[] { "Дни (1-я пол.), дн.", "Дни, дн." });

@@ -62,7 +62,11 @@
 
                 <TextBlock x:Name="lblBonuses" Style="{StaticResource FieldLabel}" Margin="0,0,0,6" />
                 <Border BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6" Padding="10,6">
-                    <StackPanel x:Name="bonusesPanel" />
+                    <StackPanel>
+                        <StackPanel x:Name="bonusesPanel" />
+                        <TextBlock x:Name="lblBonusesHint" Style="{StaticResource HintText}"
+                                   TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
                 </Border>
             </StackPanel>
         </ScrollViewer>
