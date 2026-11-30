@@ -9,7 +9,9 @@ namespace PayrollServer.Logic
 {
     public class PayrollService
     {
-        private const decimal BaseRate = 250.00m;
+        // Базовая ставка в Республике Беларусь с 2026 года — 300 р.
+        // Одна константа на весь расчёт: оклад, аванс, надбавка и Б/О.
+        private const decimal BaseRate = 300.00m;
         private const int DefaultYear = 2026;
 
         private readonly IPayrollStrategy _hourlyStrategy = new HourlyPayrollStrategy();
