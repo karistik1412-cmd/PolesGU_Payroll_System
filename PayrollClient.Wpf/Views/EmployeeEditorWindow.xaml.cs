@@ -25,11 +25,25 @@ namespace PayrollClient.Views
             "val.ben.singleParent", "val.ben.disabled", "val.ben.youngSpecialist"
         };
 
+        // Надбавки, которые можно отметить вручную. Надбавки за стаж здесь
+        // нет: она считается автоматически по стажу сотрудника, и выбирать
+        // её руками — значит ставить дважды.
+        //
+        // Порядок битов в маске — как в PayrollService: отрасль, контракт,
+        // специфика, молодой специалист, премия, достижения, кураторство.
+        // Надбавка за стаж — седьмой бит (0x40), он занят автоматикой.
         private static readonly string[] BonusKeys =
         {
             "val.bonus.industry", "val.bonus.contract", "val.bonus.education", "val.bonus.youngSpec",
-            "val.bonus.currentMonth", "val.bonus.achievements", "val.bonus.experience", "val.bonus.curatorship"
+            "val.bonus.currentMonth", "val.bonus.achievements", "val.bonus.curatorship"
         };
+
+        // Кураторство в маске — восьмой бит, а в списке оно седьмое:
+        // без пересчёта галочка «Кураторство» записала бы «За стаж».
+        private static int BonusBitFor(int index)
+        {
+            return index >= 6 ? 7 : index;
+        }
 
         private static readonly decimal[] Rates = { 0.25m, 0.5m, 0.75m, 1.0m };
 
@@ -276,7 +290,7 @@ namespace PayrollClient.Views
             for (int i = 0; i < benefitsPanel.Children.Count; i++)
                 ((CheckBox)benefitsPanel.Children[i]).IsChecked = (benefitCategory & (1 << i)) != 0;
             for (int i = 0; i < bonusesPanel.Children.Count; i++)
-                ((CheckBox)bonusesPanel.Children[i]).IsChecked = (childrenBenefit & (1 << i)) != 0;
+                ((CheckBox)bonusesPanel.Children[i]).IsChecked = (childrenBenefit & (1 << BonusBitFor(i))) != 0;
         }
 
         private static void SelectByTag(ComboBox combo, int tag)
@@ -358,7 +372,7 @@ namespace PayrollClient.Views
 
             int childrenBenefit = 0;
             for (int i = 0; i < bonusesPanel.Children.Count; i++)
-                if (((CheckBox)bonusesPanel.Children[i]).IsChecked == true) childrenBenefit |= (1 << i);
+                if (((CheckBox)bonusesPanel.Children[i]).IsChecked == true) childrenBenefit |= (1 << BonusBitFor(i));
 
             string rateText = rate.ToString(CultureInfo.InvariantCulture);
             string name = txtFullName.Text.Trim();

@@ -3036,9 +3036,9 @@ namespace PayrollClient.Views
             Grid.SetRow(card, 1);
             pageHost.Children.Add(card);
 
-            Border formulaStrip = PayrollFormulaStrip();
-            Grid.SetRow(formulaStrip, 2);
-            pageHost.Children.Add(formulaStrip);
+            TextBlock formulaHint = PayrollFormulaHint();
+            Grid.SetRow(formulaHint, 2);
+            pageHost.Children.Add(formulaHint);
 
             // Расчёт выполняется сразу при входе в раздел и при любой смене
             // периода или этапа: таблица никогда не остаётся пустой, а данные
@@ -3131,102 +3131,32 @@ namespace PayrollClient.Views
             }
         }
 
-        // Полоса под таблицей расчёта: формула, по которой получены суммы.
-        // Свёрнута в одну строку, чтобы не отнимать место у таблицы; щелчок
-        // по стрелке раскрывает подробности с расшифровкой каждой величины.
-        private Border PayrollFormulaStrip()
-        {
-            Border strip = new Border
-            {
-                Style = (Style)Application.Current.Resources["CardTight"],
-                Padding = new Thickness(14, 8, 14, 8),
-                Margin = new Thickness(0, 10, 0, 0)
-            };
-
-            StackPanel body = new StackPanel();
-
-            DockPanel head = new DockPanel();
-            TextBlock caption = new TextBlock
-            {
-                Text = Localization.T("payroll.formulaCaption"),
-                Style = (Style)Application.Current.Resources["FieldLabel"],
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            DockPanel.SetDock(caption, Dock.Left);
-            head.Children.Add(caption);
-
-            TextBlock summary = new TextBlock
-            {
-                Text = PayrollFormulaText(),
-                Style = (Style)Application.Current.Resources["HintText"],
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0)
-            };
-            head.Children.Add(summary);
-            body.Children.Add(head);
-
-            StackPanel details = new StackPanel { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
-            foreach (string line in PayrollFormulaDetails())
-                details.Children.Add(new TextBlock
-                {
-                    Text = line,
-                    Style = (Style)Application.Current.Resources["HintText"],
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 1, 0, 1)
-                });
-            body.Children.Add(details);
-
-            Button toggle = new Button
-            {
-                Content = "▾",
-                Style = (Style)Application.Current.Resources["GhostButton"],
-                FontSize = 11,
-                Height = 22,
-                Width = 26,
-                Padding = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                ToolTip = Localization.T("payroll.formulaToggle")
-            };
-            toggle.Click += (s, e) =>
-            {
-                bool open = details.Visibility != Visibility.Visible;
-                details.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-                toggle.Content = open ? "▴" : "▾";
-            };
-
-            Grid layout = new Grid();
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            layout.Children.Add(body);
-            Grid.SetColumn(toggle, 1);
-            layout.Children.Add(toggle);
-            strip.Child = layout;
-
-            return strip;
-        }
-
-        // Формула одной строкой: подставьте числа из строки таблицы и
-        // получите ту же сумму к выплате.
-        private string PayrollFormulaText()
-        {
-            if (_payrollHalf == 1)
-                return Localization.T("payroll.formulaAdvance");
-
-            return Localization.T("payroll.formulaMonth");
-        }
-
-        // Подробная расшифровка шагов расчёта со ставками и порогами
-        private List<string> PayrollFormulaDetails()
+        // Подсказка под таблицей расчёта — обычная серая приписка, как на
+        // «Главной». Никаких сворачиваний: формула и расшифровка всегда видны.
+        private TextBlock PayrollFormulaHint()
         {
             List<string> lines = new List<string>();
+
+            // Первая строка — сама формула, дальше расшифровка каждой величины
+            if (_payrollHalf == 1)
+                lines.Add(Localization.T("payroll.formulaAdvance"));
+            else
+                lines.Add(Localization.T("payroll.formulaMonth"));
+
             lines.Add(Localization.T("payroll.formulaBase"));
             lines.Add(Localization.T("payroll.formulaBonus"));
             lines.Add(Localization.T("payroll.formulaSick"));
             lines.Add(Localization.T("payroll.formulaDeduct"));
             lines.Add(Localization.T("payroll.formulaTax"));
             lines.Add(Localization.T("payroll.formulaHalf"));
-            return lines;
+
+            return new TextBlock
+            {
+                Text = string.Join("\n", lines),
+                Style = (Style)Application.Current.Resources["HintText"],
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 6, 4, 0)
+            };
         }
 
         private ContextMenu BuildPayrollContextMenu()

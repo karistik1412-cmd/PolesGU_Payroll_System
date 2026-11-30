@@ -240,7 +240,9 @@ namespace PayrollServer.Logic
                                 if ((childrenBenefit & (1 << 3)) != 0) bonusPercent += 0.30m;  // Молодому специалисту (30%)
                                 if ((childrenBenefit & (1 << 4)) != 0) bonusPercent += 0.20m;  // Премия за текущий месяц (20%)
                                 if ((childrenBenefit & (1 << 5)) != 0) bonusPercent += 0.125m; // За высокие достижения (12,5%)
-                                if ((childrenBenefit & (1 << 6)) != 0) bonusPercent += 0.10m;  // За стаж работы (10%)
+                                // Бит 6 (0x40) — «За стаж работы»: он больше не
+                                // выбирается вручную, процент за стаж уже
+                                // посчитан выше по стажу сотрудника.
                                 if ((childrenBenefit & (1 << 7)) != 0) bonusPercent += 1.00m;  // За кураторство (100%)
                             }
 
