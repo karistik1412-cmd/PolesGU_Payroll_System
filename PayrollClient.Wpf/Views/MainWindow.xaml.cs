@@ -1684,7 +1684,8 @@ namespace PayrollClient.Views
                 // на табеле. Если расчётов за месяц нет, а часы есть, это стоит
                 // объяснить, иначе выглядит как ошибка.
                 bool hasSavedPayroll = departments.Count > 0 || slices.Count > 0 ||
-                                       netByMonth.Any(v => v > 0) || grossByMonth.Any(v => v > 0);
+                                       _trendNet.Any(v => v > 0) || _trendGross.Any(v => v > 0) ||
+                                       _trendAllNet.Any(v => v > 0) || _trendAllGross.Any(v => v > 0);
                 if (!hasSavedPayroll && hours.Count > 0)
                     ShowChartHint(Localization.T("chart.emptyHoursData"));
                 else

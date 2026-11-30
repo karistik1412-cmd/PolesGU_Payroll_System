@@ -852,15 +852,12 @@ namespace PayrollServer.Logic
             return data;
         }
 
-        // Процент надбавки за стаж работы в бюджетной организации.
-        // Стаж считается от даты приёма, поэтому надбавка «растёт» сама:
-        // сотрудник доработал до 5 лет — со следующего расчёта уже 15%.
-        public static decimal ExperienceBonusPercent(int experienceYears)
+        // Процент надбавки за стаж — общее правило в PayrollRules.cs:
+        // тот же файл подключён к клиенту, поэтому подсказка в карточке
+        // сотрудника и расчёт не могут разойтись.
+        private static decimal ExperienceBonusPercent(int experienceYears)
         {
-            if (experienceYears >= 15) return 0.30m;
-            if (experienceYears >= 10) return 0.20m;
-            if (experienceYears >= 5) return 0.15m;
-            return 0.10m;
+            return PayrollRules.ExperienceBonusPercent(experienceYears);
         }
 
         private static int CalculateFullYears(DateTime startDate, DateTime endDate)

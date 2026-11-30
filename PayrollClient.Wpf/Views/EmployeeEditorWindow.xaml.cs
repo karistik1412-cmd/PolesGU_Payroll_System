@@ -242,8 +242,15 @@ namespace PayrollClient.Views
         {
             if (lblBonusesHint == null) return;
 
-            lblBonusesHint.Text = Localization.T("emp.bonusAuto",
-                _experienceYears, PayrollService.ExperienceBonusPercent(_experienceYears) * 100m);
+            decimal percent = PayrollRules.ExperienceBonusPercent(_experienceYears) * 100m;
+
+            int yearsLeft;
+            decimal nextPercent;
+            if (PayrollRules.TryNextExperienceStep(_experienceYears, out yearsLeft, out nextPercent))
+                lblBonusesHint.Text = Localization.T("emp.bonusAutoNext",
+                    _experienceYears, percent, yearsLeft, nextPercent * 100m);
+            else
+                lblBonusesHint.Text = Localization.T("emp.bonusAuto", _experienceYears, percent);
         }
 
         private void FillFromRow(DataRow row)
