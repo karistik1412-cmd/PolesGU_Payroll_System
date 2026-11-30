@@ -31,12 +31,16 @@ def build(b, doc, U):
     # --- счётчики в реферате: реальные рисунки и таблицы ---
     from docx.oxml.ns import qn
     pics = len([p for p in doc.paragraphs if p._p.findall('.//' + qn('w:drawing'))])
-    pics += sum(1 for p in doc.paragraphs if p.text.strip().startswith('[ Здесь размещается скриншот'))
-    tabs = len(doc.tables) + len([p for p in doc.paragraphs if p.text.strip().startswith('Листинг 3.')])
+    pics += sum(1 for p in doc.paragraphs if p.text.strip().startswith('Здесь размещается скриншот'))
+    tabs = len([p for p in doc.paragraphs if p.text.strip().startswith('Таблица ')])
+    # оценка объёма: 18 пт, одинарный интервал, А4 — около 2 500 знаков на страницу,
+    # рисунки и таблицы занимают примерно по трети страницы
+    chars = sum(len(p.text) for p in doc.paragraphs)
+    pages = int(round(chars / 2500.0 + pics * 0.33 + tabs * 0.33))
     try:
         U.fix(doc, 'Пояснительная записка курсового проекта: 58 с.',
-              'Пояснительная записка курсового проекта: 62 с., %d рис., %d таблиц, '
-              '14 источников, 2 приложения.' % (pics, tabs))
+              'Пояснительная записка курсового проекта: %d с., %d рис., %d таблиц, '
+              '14 источников, 3 приложения.' % (pages, pics, tabs))
     except KeyError:
         pass
     return pics, tabs

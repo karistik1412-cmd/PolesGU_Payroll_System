@@ -184,6 +184,20 @@ class Builder:
         p = self.body(text, align=align, indent=indent)
         return p
 
+    def picture(self, path, width_cm=15.5):
+        """Абзац с рисунком по центру (схемы и диаграммы)."""
+        from docx.shared import Cm
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        tmp = self.doc.add_paragraph()
+        tmp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        tmp.paragraph_format.first_line_indent = Cm(0)
+        tmp.paragraph_format.space_before = Pt(10)
+        tmp.paragraph_format.space_after = Pt(4)
+        tmp.add_run().add_picture(path, width=Cm(width_cm))
+        p = tmp._p
+        p.getparent().remove(p)
+        return p
+
     def caption(self, text):
         p = OxmlElement('w:p')
         ppr = self.t.get('cap_ppr')
@@ -206,26 +220,46 @@ class Builder:
         p.append(_run(howto, self.t['body_rpr'], italic=True, color='7F7F7F'))
         return p
 
-    def placeholder(self, label, height_cm=7.0):
-        """Пустая рамка под будущий рисунок."""
-        p = OxmlElement('w:p')
-        ppr = _fix_ppr(self.t['body_ppr'], align='center', indent=0, space_before=120, space_after=40)
-        _set_ppr(p, ppr)
-        # рамка вокруг абзаца
+    def placeholder(self, label, height_cm=7.0, note=None):
+        """Пустая рамка под будущий рисунок: видимая рамка нужной высоты,
+        внутри — что именно должно попасть в кадр."""
+        from docx.shared import Cm, Pt as _Pt
+        tmp = self.doc.add_paragraph()
+        tmp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        pf = tmp.paragraph_format
+        pf.first_line_indent = Cm(0)
+        pf.left_indent = Cm(0)
+        pf.space_before = _Pt(10)
+        pf.space_after = _Pt(6)
+        pf.line_spacing = 1.0
+        run = tmp.add_run(label)
+        if note:
+            run.add_break()
+            run.add_text(note)
+        run.font.size = _Pt(11)
+        run.font.color.rgb = RGBColor(0x80, 0x80, 0x80)
+        run.italic = True
+        p = tmp._p
+        p.getparent().remove(p)
+        ppr = p.find(qn('w:pPr'))
+        if ppr is None:
+            ppr = OxmlElement('w:pPr')
+            p.insert(0, ppr)
         pbdr = OxmlElement('w:pBdr')
         for side in ('top', 'left', 'bottom', 'right'):
             b = OxmlElement('w:' + side)
             b.set(qn('w:val'), 'dashed'); b.set(qn('w:sz'), '6')
-            b.set(qn('w:space'), '6'); b.set(qn('w:color'), 'BFBFBF')
+            b.set(qn('w:space'), '8'); b.set(qn('w:color'), 'BFBFBF')
             pbdr.append(b)
         ppr.append(pbdr)
-        # высота «пустого места»
+        # высота «окна» под снимок: минимальная высота строки абзаца
         sp = ppr.find(qn('w:spacing'))
         if sp is None:
             sp = OxmlElement('w:spacing'); ppr.append(sp)
-        sp.set(qn('w:before'), str(int(height_cm * 283)))
-        sp.set(qn('w:after'), '240')
-        p.append(_run('[ ' + label + ' ]', self.t['cap_rpr'], color='808080'))
+        sp.set(qn('w:before'), '120')
+        sp.set(qn('w:after'), '120')
+        sp.set(qn('w:line'), str(int(height_cm * 567)))
+        sp.set(qn('w:lineRule'), 'exact')
         return p
 
     def table(self, head, rows, widths=None, caption=None, font=11):
