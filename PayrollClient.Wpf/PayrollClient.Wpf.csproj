@@ -118,6 +118,12 @@
     <Compile Include="..\PayrollServer\Logic\DepartmentAbbreviations.cs">
       <Link>Services\DepartmentAbbreviations.cs</Link>
     </Compile>
+    <!-- Проценты надбавок (в том числе за стаж) — тоже общий файл:
+         в карточке сотрудника подсказка должна совпадать с расчётом,
+         а не повторять те же пороги второй раз. -->
+    <Compile Include="..\PayrollServer\Logic\PayrollRules.cs">
+      <Link>Services\PayrollRules.cs</Link>
+    </Compile>
     <Compile Include="Views\LoginWindow.xaml.cs">
       <DependentUpon>LoginWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
