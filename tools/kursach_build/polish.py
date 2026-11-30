@@ -130,10 +130,13 @@ def unnumbered(doc):
     return merged
 
 
+CH_HEADS = {'ГЛАВА 1': 'ГЛАВА 2', 'ГЛАВА 2': 'ГЛАВА 3', 'ГЛАВА 3': 'ГЛАВА 4',
+            'ГЛАВА 4': 'ГЛАВА 5', 'ГЛАВА 5': 'ЗАКЛЮЧЕНИЕ'}
+
+
 def conclusions(doc):
-    """Убирает разделы «Выводы по главе N» и вставляет один абзац в конце главы."""
-    heads = {'ГЛАВА 1': 'ГЛАВА 2', 'ГЛАВА 2': 'ГЛАВА 3', 'ГЛАВА 3': 'ГЛАВА 4',
-             'ГЛАВА 4': 'ГЛАВА 5', 'ГЛАВА 5': 'ЗАКЛЮЧЕНИЕ'}
+    """Убирает прежние разделы выводов и вставляет в конец главы
+    абзац вывода с подзаголовком «Выводы по главе N»."""
     for n, text in CH.items():
         # 1) удалить старый заголовок выводов и всё под ним до следующей главы
         start = None
@@ -153,8 +156,7 @@ def conclusions(doc):
                 node = nxt
             start._p.getparent().remove(start._p)
 
-        # 2) вставить абзац вывода последним абзацем главы
-        next_head = heads['ГЛАВА %d' % n]
+        next_head = CH_HEADS['ГЛАВА %d' % n]
         anchor = None
         for p in doc.paragraphs:
             if p.text.strip() == next_head:
@@ -162,10 +164,22 @@ def conclusions(doc):
                 break
         if anchor is None:
             raise KeyError('не найдена глава %s' % next_head)
-        # идём назад от заголовка к последнему непустому абзацу
+
+        # последний непустой абзац главы
         prev = anchor._p.getprevious()
         while prev is not None and prev.tag == qn('w:p') and not Paragraph(prev, anchor._parent).text.strip():
             prev = prev.getprevious()
+
+        # подзаголовок и абзац вывода
+        sub = anchor._parent.add_paragraph()
+        sub.paragraph_format.first_line_indent = Pt(0)
+        sub.paragraph_format.space_before = Pt(12)
+        sub.paragraph_format.keep_with_next = True
+        sr = sub.add_run('Выводы по главе %d' % n)
+        sr.bold = True
+        sr.font.size = Pt(18)
+        sr.font.name = 'Times New Roman'
+
         para = anchor._parent.add_paragraph()
         para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         para.paragraph_format.first_line_indent = Pt(35)
@@ -173,10 +187,13 @@ def conclusions(doc):
         run = para.add_run(text)
         run.font.size = Pt(18)
         run.font.name = 'Times New Roman'
+
         if prev is not None:
-            prev.addnext(para._p)
+            prev.addnext(sub._p)
+            sub._p.addnext(para._p)
         else:
             anchor._p.addprevious(para._p)
+            anchor._p.addprevious(sub._p)
 
 
 def font_everywhere(doc):
@@ -331,7 +348,8 @@ def page_numbers(doc):
 def apply(doc):
     toc(doc)
     conclusions(doc)
-    merged = unnumbered(doc)
+    # сплошной текст отключён: перечни и маркеры остаются как в исходной записке
+    merged = 0
     font_everywhere(doc)
     fit_tables(doc)
     fix_narrow_tables(doc)
