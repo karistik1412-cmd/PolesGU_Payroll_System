@@ -22,6 +22,9 @@ namespace PayrollClient.Services
         public bool HasHours { get; set; }
         public int SickDays { get; set; }
         public int VacationDays { get; set; }
+
+        // Удержание за месяц (руб.): штраф, недостача, невозвращённый аванс
+        public decimal PenaltyAmount { get; set; }
     }
 
     public class TimesheetImportRequestDto
@@ -62,7 +65,11 @@ namespace PayrollClient.Services
         public decimal TotalFszen { get; set; }
         public decimal TotalUnion { get; set; }
         public decimal TotalNetSalary { get; set; }
+
+        // Удержания за месяц (штрафы, недостачи) — «антинадбавки»
+        public decimal TotalPenalty { get; set; }
         public DataTable MonthlyTrend { get; set; }
+        public DataTable MonthlyTrendByDepartment { get; set; }
         public DataTable EmployeeHours { get; set; }
     }
 
@@ -1149,9 +1156,11 @@ namespace PayrollClient.Services
             decimal tax = Number(row, "НДФЛ руб.");
             decimal fszen = Number(row, "ФСЗН руб.");
             decimal union = Number(row, "Профс. руб.");
+            decimal penalty = Number(row, "Удержание руб.");
             if (tax != 0) deductions.Add(Tuple.Create(Localization.T("xls.deductTax"), tax));
             if (fszen != 0) deductions.Add(Tuple.Create(Localization.T("xls.deductFszen"), fszen));
             if (union != 0) deductions.Add(Tuple.Create(Localization.T("xls.deductUnion"), union));
+            if (penalty != 0) deductions.Add(Tuple.Create(Localization.T("xls.deductPenalty"), penalty));
 
             int lines = Math.Max(charges.Count, deductions.Count);
             for (int i = 0; i < lines; i++)
@@ -1183,7 +1192,7 @@ namespace PayrollClient.Services
 
             // Итого начислено / удержано
             decimal gross = baseSalary + bonus + sick;
-            decimal held = tax + fszen + union;
+            decimal held = tax + fszen + union + penalty;
 
             DrawTotalRow(sheet, line, firstColumn, lastColumn);
             sheet.Cell(line, 1).Value = Localization.T("xls.totalGross");

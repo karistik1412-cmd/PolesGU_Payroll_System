@@ -112,7 +112,17 @@ namespace PayrollClient.Converters
 
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         {
-            return value;
+            // В редактируемом столбце (например, «Удержание, руб.») пользователь
+            // вводит текст, а в таблице лежит decimal. Разбираем строку сами:
+            // иначе ввод «1 200,50» не сохранялся бы вовсе.
+            string text = value as string;
+            if (text == null) return value;
+
+            text = text.Trim();
+            if (text.Length == 0) return 0m;
+
+            decimal d;
+            return NumberText.TryParse(text, out d) ? d : 0m;
         }
     }
 

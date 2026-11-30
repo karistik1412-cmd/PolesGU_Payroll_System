@@ -33,6 +33,9 @@ namespace PayrollServer.Logic
             public decimal TotalBonus { get; set; }
             public decimal TotalSickPay { get; set; }
             public decimal TotalVacationPay { get; set; }
+
+            // Удержание за месяц (штраф, недостача) — «антинадбавка»
+            public decimal TotalPenalty { get; set; }
             public decimal PlannedMonthlyBase { get; set; }
             public decimal PlannedMonthlyBonus { get; set; }
             public int BenefitCategory { get; set; }
@@ -51,6 +54,8 @@ namespace PayrollServer.Logic
                     string alterSql = @"
                         IF COL_LENGTH('dbo.PayrollCalculations', 'SickVacationPay') IS NULL
                             ALTER TABLE dbo.PayrollCalculations ADD SickVacationPay DECIMAL(10, 2) NOT NULL CONSTRAINT DF_PC_SickVac DEFAULT(0);
+                        IF COL_LENGTH('dbo.PayrollCalculations', 'PenaltyAmount') IS NULL
+                            ALTER TABLE dbo.PayrollCalculations ADD PenaltyAmount DECIMAL(10, 2) NOT NULL CONSTRAINT DF_PC_Penalty DEFAULT(0);
                         IF COL_LENGTH('dbo.PayrollCalculations', 'TaxDeduction') IS NULL
                             ALTER TABLE dbo.PayrollCalculations ADD TaxDeduction DECIMAL(10, 2) NOT NULL CONSTRAINT DF_PC_TaxDed DEFAULT(0);
                         IF COL_LENGTH('dbo.PayrollCalculations', 'AdvanceAmount') IS NULL
@@ -79,6 +84,18 @@ namespace PayrollServer.Logic
                      AND COL_LENGTH('dbo.PayrollCalculations', 'AdvanceAmount') IS NOT NULL
                     THEN 1 ELSE 0
                 END";
+
+            using (var cmd = new SqlCommand(sql, conn, tx))
+            {
+                return Convert.ToInt32(cmd.ExecuteScalar()) == 1;
+            }
+        }
+
+        // Есть ли столбец в таблице (нужно для баз, созданных до обновления)
+        private static bool ColumnExists(SqlConnection conn, string table, string column, SqlTransaction tx = null)
+        {
+            string sql = $@"
+                SELECT CASE WHEN COL_LENGTH('dbo.{table}', '{column}') IS NOT NULL THEN 1 ELSE 0 END";
 
             using (var cmd = new SqlCommand(sql, conn, tx))
             {
@@ -133,12 +150,18 @@ namespace PayrollServer.Logic
                     ? "ISNULL(t.SickDays, 0) AS SickDays, ISNULL(t.VacationDays, 0) AS VacationDays"
                     : "0 AS SickDays, 0 AS VacationDays";
 
+                // Удержание из табеля: штраф, недостача, невозвращённый аванс
+                bool hasPenalty = ColumnExists(conn, "Timesheets", "PenaltyAmount", tx: null);
+                string penaltyExpr = hasPenalty
+                    ? "ISNULL(t.PenaltyAmount, 0) AS PenaltyAmount"
+                    : "CAST(0 AS DECIMAL(10, 2)) AS PenaltyAmount";
+
                 string selectQuery = $@"
                     SELECT e.EmployeeID, e.FullName, p.Coefficient, ISNULL(p.Category, 1) AS Category,
                            e.ExperienceYears, e.HireDate, ISNULL(e.Rate, 1.0) AS Rate,
                            {empTypeExpr} AS EmploymentType, {benExpr},
                            t.TimesheetID, t.[{daysCol}] AS FactDays, t.NormDays,
-                           {hoursExpr}, {absExpr}
+                           {hoursExpr}, {absExpr}, {penaltyExpr}
                     FROM Employees e
                     JOIN Positions p ON e.PositionID = p.PositionID
                     LEFT JOIN Timesheets t ON e.EmployeeID = t.EmployeeID AND t.[Month] = @m AND t.[Year] = @y
@@ -187,6 +210,9 @@ namespace PayrollServer.Logic
 
                             int sickDays = hasTimesheet ? Math.Max(0, Convert.ToInt32(reader["SickDays"])) : 0;
                             int vacationDays = hasTimesheet ? Math.Max(0, Convert.ToInt32(reader["VacationDays"])) : 0;
+                            decimal penalty = hasTimesheet && reader["PenaltyAmount"] != DBNull.Value
+                                ? Math.Max(0m, Convert.ToDecimal(reader["PenaltyAmount"]))
+                                : 0m;
 
                             // Точный расчёт полных лет стажа
                             DateTime hireDate = Convert.ToDateTime(reader["HireDate"]);
@@ -197,8 +223,15 @@ namespace PayrollServer.Logic
                                 if (dbExp > experience) experience = dbExp;
                             }
 
-                            // Надбавка за стаж работы в бюджетной организации
-                            decimal bonusPercent = 0m;
+                            // Надбавки сотрудника.
+                            //
+                            // Процент за стаж ставится автоматически по стажу и
+                            // подставляется в набор надбавок. Раньше процент за
+                            // стаж брался только тогда, когда у сотрудника не
+                            // отмечено ни одной надбавки: стоило отметить одну
+                            // галочку — и надбавка за 20 лет стажа превращалась
+                            // в 0.
+                            decimal bonusPercent = ExperienceBonusPercent(experience);
                             if (childrenBenefit > 0)
                             {
                                 if ((childrenBenefit & (1 << 0)) != 0) bonusPercent += 0.50m;  // За работу в отрасли (50%)
@@ -209,13 +242,6 @@ namespace PayrollServer.Logic
                                 if ((childrenBenefit & (1 << 5)) != 0) bonusPercent += 0.125m; // За высокие достижения (12,5%)
                                 if ((childrenBenefit & (1 << 6)) != 0) bonusPercent += 0.10m;  // За стаж работы (10%)
                                 if ((childrenBenefit & (1 << 7)) != 0) bonusPercent += 1.00m;  // За кураторство (100%)
-                            }
-                            else
-                            {
-                                bonusPercent = 0.10m;
-                                if (experience >= 5 && experience < 10) bonusPercent = 0.15m;
-                                else if (experience >= 10 && experience < 15) bonusPercent = 0.20m;
-                                else if (experience >= 15) bonusPercent = 0.30m;
                             }
 
                             // Плановый месячный оклад и надбавка по данной ставке (для аванса и среднедневного заработка)
@@ -295,6 +321,7 @@ namespace PayrollServer.Logic
                             combined.TotalBonus += bonus;
                             combined.TotalSickPay += sickPay;
                             combined.TotalVacationPay += vacationPay;
+                            combined.TotalPenalty += penalty;
                             combined.PlannedMonthlyBase += plannedTariff;
                             combined.PlannedMonthlyBonus += plannedBonus;
 
@@ -373,6 +400,7 @@ namespace PayrollServer.Logic
             dt.Columns.Add("Оклад, руб.", typeof(decimal));
             dt.Columns.Add("Надбавка, руб.", typeof(decimal));
             dt.Columns.Add("Б/О, руб.", typeof(decimal));
+            dt.Columns.Add("Удержание, руб.", typeof(decimal));
             dt.Columns.Add("Вычет, руб.", typeof(decimal));
             dt.Columns.Add("НДФЛ, руб.", typeof(decimal));
             dt.Columns.Add("ФСЗН, руб.", typeof(decimal));
@@ -398,8 +426,14 @@ namespace PayrollServer.Logic
                 decimal fszenAmount = Math.Round(fszenBase * 0.01m, 2, MidpointRounding.AwayFromZero);
                 decimal unionAmount = Math.Round(fszenBase * 0.01m, 2, MidpointRounding.AwayFromZero);
 
+                // Удержание — «антинадбавка»: штраф, недостача, невозвращённый
+                // аванс. Из начислений не вычитается (налоги считаются с
+                // начисленного), а уменьшает сумму к выплате.
+                decimal penalty = Math.Round(emp.TotalPenalty, 2, MidpointRounding.AwayFromZero);
+
                 decimal netSalary = Math.Max(0m,
-                    Math.Round(grossSalary - taxAmount - fszenAmount - unionAmount, 2, MidpointRounding.AwayFromZero));
+                    Math.Round(grossSalary - taxAmount - fszenAmount - unionAmount - penalty, 2,
+                        MidpointRounding.AwayFromZero));
 
                 // 1-я половина (аванс в середине месяца) и 2-я половина (окончательный расчёт в конце месяца)
                 decimal plannedAdv = CalculatePlannedAdvance(emp);
@@ -424,6 +458,7 @@ namespace PayrollServer.Logic
                     emp.TotalBaseSalary,
                     emp.TotalBonus,
                     sickVacPay,
+                    penalty,
                     appliedDeduction,
                     taxAmount,
                     fszenAmount,
@@ -474,14 +509,28 @@ namespace PayrollServer.Logic
                             delCmd.ExecuteNonQuery();
                         }
 
-                        string insertQuery = hasExtra
-                            ? @"INSERT INTO PayrollCalculations
+                        bool hasPenaltyCol = ColumnExists(conn, "PayrollCalculations", "PenaltyAmount", tx);
+                        string insertQuery;
+                        if (hasExtra && hasPenaltyCol)
+                        {
+                            insertQuery = @"INSERT INTO PayrollCalculations
+                                (EmployeeID, [Month], [Year], BaseSalary, Bonus, SickVacationPay, PenaltyAmount, TaxDeduction,
+                                 TaxAmount, FszenAmount, UnionAmount, AdvanceAmount, NetSalary)
+                                VALUES (@id, @m, @y, @base, @bonus, @sickVac, @penalty, @ded, @tax, @fszen, @union, @adv, @net)";
+                        }
+                        else if (hasExtra)
+                        {
+                            insertQuery = @"INSERT INTO PayrollCalculations
                                 (EmployeeID, [Month], [Year], BaseSalary, Bonus, SickVacationPay, TaxDeduction,
                                  TaxAmount, FszenAmount, UnionAmount, AdvanceAmount, NetSalary)
-                                VALUES (@id, @m, @y, @base, @bonus, @sickVac, @ded, @tax, @fszen, @union, @adv, @net)"
-                            : @"INSERT INTO PayrollCalculations
+                                VALUES (@id, @m, @y, @base, @bonus, @sickVac, @ded, @tax, @fszen, @union, @adv, @net)";
+                        }
+                        else
+                        {
+                            insertQuery = @"INSERT INTO PayrollCalculations
                                 (EmployeeID, [Month], [Year], BaseSalary, Bonus, TaxAmount, FszenAmount, UnionAmount, NetSalary)
                                 VALUES (@id, @m, @y, @base, @bonus, @tax, @fszen, @union, @net)";
+                        }
 
                         foreach (DataRow row in payrollTable.Rows)
                         {
@@ -489,6 +538,7 @@ namespace PayrollServer.Logic
                             decimal baseSal = ReadMoneyColumn(row, "Оклад, руб.", "Оклад");
                             decimal bonus = ReadMoneyColumn(row, "Надбавка, руб.", "Надбавка");
                             decimal sickVac = ReadMoneyColumn(row, "Б/О, руб.");
+                            decimal penaltyAmt = ReadMoneyColumn(row, "Удержание, руб.");
                             decimal ded = ReadMoneyColumn(row, "Вычет, руб.");
                             decimal tax = ReadMoneyColumn(row, "НДФЛ, руб.", "НДФЛ (13%)");
                             decimal fszen = ReadMoneyColumn(row, "ФСЗН, руб.", "ФСЗН (1%)");
@@ -509,6 +559,8 @@ namespace PayrollServer.Logic
                                     insCmd.Parameters.AddWithValue("@ded", ded);
                                     insCmd.Parameters.AddWithValue("@adv", adv);
                                 }
+                                if (hasExtra && hasPenaltyCol)
+                                    insCmd.Parameters.AddWithValue("@penalty", penaltyAmt);
                                 insCmd.Parameters.AddWithValue("@tax", tax);
                                 insCmd.Parameters.AddWithValue("@fszen", fszen);
                                 insCmd.Parameters.AddWithValue("@union", union);
@@ -572,6 +624,7 @@ namespace PayrollServer.Logic
             {
                 DepartmentPayroll = new DataTable(),
                 MonthlyTrend = new DataTable(),
+                MonthlyTrendByDepartment = new DataTable(),
                 EmployeeHours = new DataTable()
             };
 
@@ -624,9 +677,11 @@ namespace PayrollServer.Logic
                 }
 
                 // 2. Структура фонда оплаты труда за выбранный месяц
+                bool hasPenaltyCol = ColumnExists(conn, "PayrollCalculations", "PenaltyAmount");
                 string extraSelect = hasExtra
                     ? "ISNULL(SUM(ISNULL(SickVacationPay, 0)), 0) AS SumSickVac, ISNULL(SUM(ISNULL(TaxDeduction, 0)), 0) AS SumDed,"
-                    : "CAST(0 AS DECIMAL(10, 2)) AS SumSickVac, CAST(0 AS DECIMAL(10, 2)) AS SumDed,";
+                      + (hasPenaltyCol ? " ISNULL(SUM(ISNULL(PenaltyAmount, 0)), 0) AS SumPenalty," : " CAST(0 AS DECIMAL(10, 2)) AS SumPenalty,")
+                    : "CAST(0 AS DECIMAL(10, 2)) AS SumSickVac, CAST(0 AS DECIMAL(10, 2)) AS SumDed, CAST(0 AS DECIMAL(10, 2)) AS SumPenalty,";
 
                 string structSql = $@"
                     SELECT COUNT(*) AS Cnt,
@@ -657,6 +712,7 @@ namespace PayrollServer.Logic
                             data.TotalFszen = Convert.ToDecimal(reader["SumFszen"]);
                             data.TotalUnion = Convert.ToDecimal(reader["SumUnion"]);
                             data.TotalNetSalary = Convert.ToDecimal(reader["SumNet"]);
+                            data.TotalPenalty = Convert.ToDecimal(reader["SumPenalty"]);
                         }
                     }
                 }
@@ -681,6 +737,35 @@ namespace PayrollServer.Logic
                     {
                         adapter.Fill(data.MonthlyTrend);
                     }
+                }
+
+                // 3а. Та же динамика с разбивкой по кафедрам — для выбора
+                //     кафедры на третьем графике.
+                string trendDeptSql = $@"
+                    SELECT pc.[Month] AS [Month],
+                           d.DepartmentName AS [Кафедра],
+                           SUM({trendGross}) AS [Начислено],
+                           SUM(pc.NetSalary) AS [КВыплате]
+                    FROM PayrollCalculations pc
+                    JOIN Employees e ON pc.EmployeeID = e.EmployeeID
+                    JOIN Departments d ON e.DepartmentID = d.DepartmentID
+                    WHERE pc.[Year] = @y
+                    GROUP BY pc.[Month], d.DepartmentName
+                    ORDER BY pc.[Month], d.DepartmentName";
+
+                using (var cmd = new SqlCommand(trendDeptSql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@y", year);
+                    using (var adapter = new SqlDataAdapter(cmd))
+                    {
+                        adapter.Fill(data.MonthlyTrendByDepartment);
+                    }
+                }
+
+                if (data.MonthlyTrendByDepartment.Columns.Contains("Кафедра"))
+                {
+                    foreach (DataRow row in data.MonthlyTrendByDepartment.Rows)
+                        row["Кафедра"] = EmployeeService.FormatDepartmentName(row["Кафедра"].ToString());
                 }
 
                 // 4. Отработка часов по сотрудникам (Факт / Норма) с суммированием совместительства
@@ -763,6 +848,17 @@ namespace PayrollServer.Logic
             }
 
             return data;
+        }
+
+        // Процент надбавки за стаж работы в бюджетной организации.
+        // Стаж считается от даты приёма, поэтому надбавка «растёт» сама:
+        // сотрудник доработал до 5 лет — со следующего расчёта уже 15%.
+        public static decimal ExperienceBonusPercent(int experienceYears)
+        {
+            if (experienceYears >= 15) return 0.30m;
+            if (experienceYears >= 10) return 0.20m;
+            if (experienceYears >= 5) return 0.15m;
+            return 0.10m;
         }
 
         private static int CalculateFullYears(DateTime startDate, DateTime endDate)
