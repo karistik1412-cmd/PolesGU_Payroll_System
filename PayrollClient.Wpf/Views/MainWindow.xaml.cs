@@ -105,6 +105,12 @@ namespace PayrollClient.Views
         private DataGrid _payrollGrid;
         private int _payrollHalf = 2;
 
+        // Коэффициенты должностей: нужны для подсказки под формулой расчёта.
+        // Загружаются один раз при открытии раздела и обновляются вместе с расчётом.
+        private DataTable _positionCoefficients;
+
+        // «Сотрудник — должность» для расшифровки оклада в строке расчёта
+        private readonly Dictionary<int, string> _employeePositions = new Dictionary<int, string>();
 
         // --- Состояние экрана «Пользователи» ---
         private DataTable _users;
@@ -1922,6 +1928,7 @@ namespace PayrollClient.Views
                 }
 
                 _employeesView = _employees == null ? null : _employees.DefaultView;
+                BuildEmployeePositionMap();
                 grid.ItemsSource = _employeesView;
                 ApplyEmployeeFilter();
             }
@@ -3045,6 +3052,9 @@ namespace PayrollClient.Views
             EnableSortByHeader(grid);
             BuildPayrollColumns(grid);
             grid.ContextMenu = BuildPayrollContextMenu();
+            // Двойной щелчок по строке — расшифровка оклада с коэффициентом
+            // должности этой строки (см. OnPayrollRowDoubleClick).
+            grid.MouseDoubleClick += (s2, e2) => OnPayrollRowDoubleClick(grid, e2);
             card.Child = grid;
 
             // Таблица — средняя строка, под ней строка с формулой
@@ -3210,6 +3220,13 @@ namespace PayrollClient.Views
             };
             body.Children.Add(halves);
 
+            // Коэффициенты должностей — из справочника Positions. Показываются
+            // те, что относятся к категории персонала, представленной в расчёте:
+            // иначе в списке оказались бы и должности ППС, и должности персонала.
+            LoadPositionCoefficients();
+            UIElement coefficients = PositionCoefficientsHint();
+            if (coefficients != null) body.Children.Add(coefficients);
+
             _formulaDetail = new TextBlock
             {
                 Style = (Style)Application.Current.Resources["HintText"],
@@ -3222,6 +3239,84 @@ namespace PayrollClient.Views
             body.Children.Add(_formulaDetail);
 
             return body;
+        }
+
+        // Полное название должности и её коэффициент — для расшифровки оклада
+        // в конкретной строке расчёта. Если должность не найдена, подсказка
+        // показывает общий порядок расчёта оклада.
+        private string PositionDetail(string positionName)
+        {
+            if (_positionCoefficients != null && !string.IsNullOrWhiteSpace(positionName))
+            {
+                foreach (DataRow row in _positionCoefficients.Rows)
+                {
+                    string name = row["PositionName"].ToString();
+                    if (!string.Equals(Localization.Term(name),
+                                       Localization.Term(positionName.Trim()),
+                                       StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    decimal coefficient = Convert.ToDecimal(row["Coefficient"]);
+                    decimal salary = row.Table.Columns.Contains("CalcSalary")
+                        ? Convert.ToDecimal(row["CalcSalary"])
+                        : Math.Round(300.00m * coefficient, 2);
+
+                    return string.Format(Localization.T("payroll.positionDetail"),
+                        Localization.Term(name), coefficient, salary);
+                }
+            }
+
+            return Localization.T("payroll.formulaBase");
+        }
+
+        // Двойной щелчок по строке расчёта: расшифровка оклада с коэффициентом
+        // именно той должности, которая стоит в этой строке.
+        private void OnPayrollRowDoubleClick(DataGrid grid, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (grid == null) return;
+
+            DataRowView view = grid.SelectedItem as DataRowView;
+            if (view == null) return;
+
+            // В таблице расчёта должности нет — её определяем по сотруднику,
+            // чтобы показать коэффициент именно его должности.
+            string position = string.Empty;
+            if (view.Row.Table.Columns.Contains("Должность"))
+                position = Convert.ToString(view.Row["Должность"]);
+            else if (view.Row.Table.Columns.Contains("EmployeeID")
+                     && view.Row["EmployeeID"] != DBNull.Value)
+                position = PositionOfEmployee(Convert.ToInt32(view.Row["EmployeeID"]));
+
+            ShowFormulaDetail(PositionDetail(position));
+            e.Handled = true;
+        }
+
+        // Должность сотрудника по справочнику: в таблице расчёта хранится
+        // только EmployeeID, а коэффициент нужен по должности.
+        private string PositionOfEmployee(int employeeId)
+        {
+            if (_employeePositions.Count == 0 && _employees == null) LoadEmployees();
+
+            string position;
+            return _employeePositions.TryGetValue(employeeId, out position) ? position : string.Empty;
+        }
+
+        // Соответствие «сотрудник — должность»: собирается один раз после
+        // загрузки справочника, чтобы двойной щелчок в расчёте не искал
+        // должность перебором всех строк таблицы.
+        private void BuildEmployeePositionMap()
+        {
+            _employeePositions.Clear();
+            if (_employees == null) return;
+
+            if (!_employees.Columns.Contains("EmployeeID") || !_employees.Columns.Contains("Должность"))
+                return;
+
+            foreach (DataRow row in _employees.Rows)
+            {
+                if (row["EmployeeID"] == DBNull.Value || row["Должность"] == DBNull.Value) continue;
+                _employeePositions[Convert.ToInt32(row["EmployeeID"])] = row["Должность"].ToString();
+            }
         }
 
         // Величина в формуле: подчёркнутая, с подсказкой. Щелчок раскрывает
@@ -3264,6 +3359,115 @@ namespace PayrollClient.Views
                 Foreground = Res("TextPrimary"),
                 VerticalAlignment = VerticalAlignment.Center
             });
+        }
+
+        // Коэффициенты должностей под формулой. Таблица маленькая (до десятка
+        // строк), поэтому выводится целиком: бухгалтеру нужно видеть, из какого
+        // коэффициента получился оклад, не открывая справочник должностей.
+        private UIElement PositionCoefficientsHint()
+        {
+            if (_positionCoefficients == null || _positionCoefficients.Rows.Count == 0)
+                return null;
+
+            // Категория 0 — «не определена» (старая база без колонки Category):
+            // тогда показываем все должности, иначе — только нужную категорию.
+            int category = PayrollPositionCategory();
+            List<DataRow> rows = _positionCoefficients.Rows.Cast<DataRow>()
+                .Where(r => category <= 0 || !_positionCoefficients.Columns.Contains("Category")
+                            || Convert.ToInt32(r["Category"]) <= 0
+                            || Convert.ToInt32(r["Category"]) == category)
+                .ToList();
+            if (rows.Count == 0)
+                rows = _positionCoefficients.Rows.Cast<DataRow>().ToList();
+
+            // Строка подписи и чипы коэффициентов — в две строки: при большом
+            // числе должностей горизонтальная панель не влезала по ширине.
+            StackPanel panel = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            panel.Children.Add(new TextBlock
+            {
+                Text = Localization.T("payroll.coefficients"),
+                Style = (Style)Application.Current.Resources["HintText"],
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+
+            WrapPanel chips = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                MaxWidth = 980
+            };
+            foreach (DataRow row in rows)
+            {
+                decimal coefficient = Convert.ToDecimal(row["Coefficient"]);
+                decimal salary = row.Table.Columns.Contains("CalcSalary")
+                    ? Convert.ToDecimal(row["CalcSalary"])
+                    : Math.Round(300.00m * coefficient, 2);
+
+                Border chip = new Border
+                {
+                    Background = (Brush)Application.Current.Resources["MintPale"],
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(8, 3, 8, 3),
+                    Margin = new Thickness(0, 0, 6, 6)
+                };
+                TextBlock text = new TextBlock
+                {
+                    FontSize = 11,
+                    Foreground = (Brush)Application.Current.Resources["TextPrimary"],
+                    Text = string.Format("{0} — {1:0.00} ({2:N2} р.)",
+                        Localization.Term(row["PositionName"].ToString()), coefficient, salary),
+                    ToolTip = Localization.T("payroll.coefficientHint")
+                };
+                chip.Child = text;
+                chips.Children.Add(chip);
+            }
+
+            panel.Children.Add(chips);
+            return panel;
+        }
+
+        // Категория персонала, к которой относится расчёт: у профессорско-
+        // преподавательского состава коэффициент другой, чем у персонала.
+        private int PayrollPositionCategory()
+        {
+            // Категории должностей, встречающиеся в справочнике сотрудников.
+            // Если в расчёте есть обе категории, отбор по категории не делается.
+            if (_employees == null || !_employees.Columns.Contains("Category")) return 0;
+
+            int category = 0;
+            foreach (DataRow row in _employees.Rows)
+            {
+                if (row["Category"] == DBNull.Value) continue;
+                int value = Convert.ToInt32(row["Category"]);
+                if (category == 0) category = value;
+                else if (category != value) return 0;
+            }
+            return category;
+        }
+
+        // Справочник коэффициентов: одна команда к серверу, поэтому загрузка
+        // выполняется вместе с расчётом и не тормозит открытие раздела.
+        private void LoadPositionCoefficients()
+        {
+            try
+            {
+                NetworkMessage response = new ServerConnection().SendRequest(
+                    new NetworkMessage { Command = "GET_POSITION_COEFFICIENTS" });
+                if (response != null && response.IsSuccess && !string.IsNullOrWhiteSpace(response.Data))
+                    _positionCoefficients = JsonConvert.DeserializeObject<DataTable>(response.Data);
+            }
+            catch
+            {
+                // Подсказка не критична: без справочника формула выводится как раньше
+                _positionCoefficients = null;
+            }
         }
 
         // Расшифровка выбранной величины — под формулой

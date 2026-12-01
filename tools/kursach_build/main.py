@@ -24,7 +24,9 @@ SRC = os.path.join(ROOT, 'Курсач 3 курс Скриган Изменён�
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'base', 'source.docx')
 OUT = SRC      # результат пишется в тот же файл: правки идут в исходный документ
 FIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fig') + os.sep
-MEDIA = '/tmp/srcmedia/word/media'
+# рисунки исходника распакованы рядом с базовой копией: временные папки
+# между запусками не сохраняются, а сборка должна быть воспроизводимой
+MEDIA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'base', 'media')
 
 
 def main():

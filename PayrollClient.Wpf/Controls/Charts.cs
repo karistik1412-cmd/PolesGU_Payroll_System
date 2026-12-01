@@ -336,14 +336,20 @@ namespace PayrollClient.Controls
                 angle += sweep;
             }
 
-            // Подпись в центре кольца: общая сумма
+            // Подпись в центре кольца: полная сумма, без сокращения до «тыс.»
+            // Число разбивается на разряды и при большой длине переносится
+            // в две строки, чтобы не выходить за внутренний диаметр кольца.
             TextBlock center = new TextBlock
             {
-                Text = FormatShort(_total),
+                Text = FormatFull(_total),
                 FontSize = 14,
                 FontWeight = FontWeights.Bold,
                 Foreground = (Brush)Application.Current.Resources["TextPrimary"],
-                TextAlignment = TextAlignment.Center
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 16,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                MaxWidth = Math.Max(60, inner * 2 - 12)
             };
             center.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Canvas.SetLeft(center, cx - center.DesiredSize.Width / 2);
@@ -440,11 +446,17 @@ namespace PayrollClient.Controls
             return new Point(cx + radius * Math.Cos(rad), cy + radius * Math.Sin(rad));
         }
 
-        private static string FormatShort(double value)
+        private static string FormatFull(double value)
         {
-            if (value >= 1000000) return (value / 1000000.0).ToString("0.#") + " млн";
-            if (value >= 1000) return (value / 1000.0).ToString("0.#") + " тыс.";
-            return value.ToString("N0");
+            string text = value.ToString("N2", CultureInfo.CurrentCulture);
+            if (text.Length > 10)
+            {
+                int split = text.Length / 2;
+                while (split > 0 && text[split] != ' ' && text[split] != '\u00A0') split--;
+                if (split > 0)
+                    text = text.Substring(0, split).Trim() + "\n" + text.Substring(split).Trim();
+            }
+            return text + " р.";
         }
     }
 
