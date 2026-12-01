@@ -12,8 +12,7 @@ SELECT  u.UserID,
         CASE WHEN u.Login <> LTRIM(RTRIM(u.Login)) THEN N'есть пробелы'
              WHEN u.Login COLLATE Latin1_General_CS_AS <> LOWER(u.Login) THEN N'есть заглавные'
              ELSE N'ok' END AS ЛогинВПорядке,
-        CASE WHEN u.PasswordHash = LOWER(CONVERT(varchar(64),
-                  HASHBYTES('SHA2_256', N'admin123'), 2))
+        CASE WHEN u.PasswordHash = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9'
              THEN N'пароль admin123' ELSE N'пароль другой' END AS Пароль
 FROM    dbo.Users u
 LEFT JOIN dbo.Roles r ON u.RoleID = r.RoleID

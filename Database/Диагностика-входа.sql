@@ -52,8 +52,7 @@ GO
 -- ---------- ШАГ 4. Совпадает ли пароль admin123 -------------
 SELECT  u.Login,
         r.RoleName,
-        CASE WHEN u.PasswordHash = LOWER(CONVERT(varchar(64),
-                 HASHBYTES('SHA2_256', N'admin123'), 2))
+        CASE WHEN u.PasswordHash = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9'
              THEN N'да, пароль admin123'
              ELSE N'нет, пароль другой' END AS ПарольСовпадает
 FROM    dbo.Users u

@@ -61,6 +61,8 @@ namespace PayrollServer.Logic
                             Log("ОТКАЗ: логин «" + dbLogin + "» найден, но пароль не совпадает.");
                             Log("       в базе хеш: " + (dbHash.Length > 16 ? dbHash.Substring(0, 16) + "…" : dbHash));
                             Log("       введён хеш: " + (passwordHash.Length > 16 ? passwordHash.Substring(0, 16) + "…" : passwordHash));
+                            string hint = HintForHash(dbHash);
+                            if (hint != null) Log("       " + hint);
                             Log("       смените пароль скриптом Database/Сброс-доступа.sql");
                             return null;
                         }
@@ -78,6 +80,23 @@ namespace PayrollServer.Logic
                 }
             }
 
+            return null;
+        }
+
+        // Частая причина расхождения: хеш в базе посчитан не в UTF-8. Приложение
+        // считает SHA-256 от UTF-8, а HASHBYTES('SHA2_256', N'...') в SQL Server —
+        // от UTF-16, и хеши не совпадают при верном пароле. По началу хеша можно
+        // узнать пароль, который заложили скриптом.
+        private static string HintForHash(string hash)
+        {
+            if (string.IsNullOrEmpty(hash)) return null;
+            string head = hash.Length > 16 ? hash.Substring(0, 16).ToLowerInvariant() : hash.ToLowerInvariant();
+
+            if (head == "9d39dd891b174041")
+                return "в базе хеш UTF-16 от «admin123» (так считает HASHBYTES с N'...') — приложению нужен UTF-8";
+            if (head == "240be518fabd2724") return "в базе хеш UTF-8 от «admin123» — пароль должен подходить";
+            if (head == "65ac7d3cc990613d") return "в базе хеш «buh12345»";
+            if (head == "017db407dc5fd5f8") return "в базе хеш «ekonom123»";
             return null;
         }
 
