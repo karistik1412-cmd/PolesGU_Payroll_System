@@ -74,7 +74,13 @@ namespace PayrollClient.Views
                 }
                 else
                 {
-                    ShowError(response == null ? Localization.T("common.error") : response.ErrorMessage);
+                    string reason = response == null
+                        ? Localization.T("common.error")
+                        : (string.IsNullOrEmpty(response.ErrorMessage)
+                            ? Localization.T("login.wrongCredentials")
+                            : response.ErrorMessage);
+                    App.Log("Вход отклонён: " + reason);
+                    ShowError(reason);
                 }
             }
             catch (Exception ex)

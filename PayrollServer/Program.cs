@@ -11,6 +11,16 @@ namespace PayrollServer
         {
             Console.WriteLine("=== СЕРВЕР СИСТЕМЫ НАЧИСЛЕНИЯ ЗАРПЛАТЫ ПОЛЕСГУ ===");
 
+            // Строка подключения и время сборки печатаются при старте: если на
+            // компьютере остался запущенным старый сервер (или собранная ранее
+            // копия), клиент подключается к нему, и правки в базе не действуют.
+            Console.WriteLine("[СЕРВЕР] База: " + DbConnection.Describe());
+            Console.WriteLine("[СЕРВЕР] Порт: 8888, PID: " + System.Diagnostics.Process.GetCurrentProcess().Id);
+            Console.WriteLine("[СЕРВЕР] Сборка: " + System.IO.File.GetLastWriteTime(
+                System.Reflection.Assembly.GetExecutingAssembly().Location).ToString("dd.MM.yyyy HH:mm"));
+            Console.WriteLine("[СЕРВЕР] Журнал входов: " + System.IO.Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "login.log"));
+
             if (DbConnection.GetInstance().TestConnection())
             {
                 Console.WriteLine("[УСПЕХ] Подключение к БД установлено.");
