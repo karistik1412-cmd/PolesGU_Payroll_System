@@ -147,6 +147,11 @@ namespace PayrollServer.Network
                 response.Data = JsonConvert.SerializeObject(_employeeService.GetPositions());
                 response.IsSuccess = true;
             }
+            else if (request.Command == "GET_POSITION_COEFFICIENTS")
+            {
+                response.Data = JsonConvert.SerializeObject(_employeeService.GetPositionCoefficients());
+                response.IsSuccess = true;
+            }
             else if (request.Command == "GET_DEPARTMENTS")
             {
                 response.Data = JsonConvert.SerializeObject(_employeeService.GetDepartments());
