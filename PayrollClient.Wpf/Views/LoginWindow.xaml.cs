@@ -46,6 +46,14 @@ namespace PayrollClient.Views
                 return;
             }
 
+            // Пробел в конце логина не виден в поле, но в SQL Server «admin »
+            // и «admin» — разные значения, и вход молча не срабатывает.
+            if (login != txtLogin.Text)
+            {
+                txtLogin.Text = login;
+                ShowError(Localization.T("login.spaceTrimmed"));
+            }
+
             btnLogin.IsEnabled = false;
             try
             {
