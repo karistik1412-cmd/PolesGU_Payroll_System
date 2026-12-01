@@ -432,7 +432,8 @@ namespace PayrollClient.Views
 
             // --- 1. Показатели ---
             Grid kpi = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-            for (int i = 0; i < 4; i++)
+            int kpiColumns = _userRole == "Администратор" ? 4 : 3;
+            for (int i = 0; i < kpiColumns; i++)
                 kpi.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             string empCount = "—";
@@ -463,10 +464,27 @@ namespace PayrollClient.Views
                 // Сервер недоступен — показываем прочерки
             }
 
-            AddStatCard(kpi, 0, Localization.T("home.kpiEmployees"), empCount, Localization.T("home.kpiEmployeesCap"));
-            AddStatCard(kpi, 1, Localization.T("home.kpiDepts"), deptCount, Localization.T("home.kpiDeptsCap"));
-            AddStatCard(kpi, 2, Localization.T("home.kpiUsers"), userCount, Localization.T("home.kpiUsersCap"));
-            AddStatCard(kpi, 3, Localization.T("home.kpiFund"), fundText + " р.", Localization.T("home.kpiFundCap"));
+            // Экономисту раздел «Пользователи» закрыт, поэтому и число учётных
+            // записей ему не показывается: карточка собирается только для тех,
+            // кому этот раздел доступен, а оставшиеся растягиваются на всю ширину.
+            bool canSeeUsers = _userRole == "Администратор";
+            var cards = new List<Action<int>>
+            {
+                col => AddStatCard(kpi, col, Localization.T("home.kpiEmployees"), empCount,
+                                   Localization.T("home.kpiEmployeesCap")),
+                col => AddStatCard(kpi, col, Localization.T("home.kpiDepts"), deptCount,
+                                   Localization.T("home.kpiDeptsCap")),
+            };
+            if (canSeeUsers)
+            {
+                cards.Add(col => AddStatCard(kpi, col, Localization.T("home.kpiUsers"), userCount,
+                                             Localization.T("home.kpiUsersCap")));
+            }
+            cards.Add(col => AddStatCard(kpi, col, Localization.T("home.kpiFund"), fundText + " р.",
+                                         Localization.T("home.kpiFundCap")));
+
+            for (int i = 0; i < cards.Count; i++)
+                cards[i](i);
             Grid.SetRow(kpi, 0);
             content.Children.Add(kpi);
 
@@ -975,7 +993,7 @@ namespace PayrollClient.Views
             List<BarItem> departments = _deptChartAll ?? new List<BarItem>();
             if (departments.Count == 0)
             {
-                MessageBox.Show(Localization.T("chart.emptyMonth"), Localization.T("common.attention"),
+                MessageBox.Show(NoPayrollText("chart.emptyMonth"), Localization.T("common.attention"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -1229,7 +1247,7 @@ namespace PayrollClient.Views
             List<string> departments = TrendDepartments();
             if (departments.Count == 0)
             {
-                MessageBox.Show(Localization.T("chart.emptyYear"), Localization.T("common.attention"),
+                MessageBox.Show(NoPayrollText("chart.emptyYear"), Localization.T("common.attention"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -1511,6 +1529,17 @@ namespace PayrollClient.Views
         // Подсказка над графиками: почему часть из них пуста
         private TextBlock _chartHint;
 
+        // Подсказка «нет сохранённых расчётов» адресуется тому, кто может это
+        // исправить: бухгалтеру и администратору — с предложением сохранить
+        // расчёт, экономисту — с пояснением, что расчёт ещё не сохранён.
+        // Раньше все роли получали текст «Сохраните расчёт во вкладке
+        // «Расчёт зарплаты»», хотя экономисту эта вкладка недоступна.
+        private string NoPayrollText(string key)
+        {
+            bool canSave = _userRole == "Бухгалтер" || _userRole == "Администратор";
+            return Localization.T(canSave ? key : key + "Economist");
+        }
+
         private void ShowChartHint(string text)
         {
             if (_chartHint == null) return;
@@ -1539,9 +1568,9 @@ namespace PayrollClient.Views
 
                 if (response == null || !response.IsSuccess)
                 {
-                    deptChart.ShowEmpty(Localization.T("chart.emptyMonth"));
-                    structureChart.ShowEmpty(Localization.T("chart.emptyMonth"));
-                    trendChart.ShowEmpty(Localization.T("chart.emptyYear"));
+                    deptChart.ShowEmpty(NoPayrollText("chart.emptyMonth"));
+                    structureChart.ShowEmpty(NoPayrollText("chart.emptyMonth"));
+                    trendChart.ShowEmpty(NoPayrollText("chart.emptyYear"));
                     hoursChart.ShowEmpty(Localization.T("chart.emptyEmployees"));
                     footerText.Text = Localization.T("common.errorLoading") +
                                       (response == null ? string.Empty : response.ErrorMessage);
@@ -1551,9 +1580,9 @@ namespace PayrollClient.Views
                 AnalyticsDataDto data = JsonConvert.DeserializeObject<AnalyticsDataDto>(response.Data);
                 if (data == null)
                 {
-                    deptChart.ShowEmpty(Localization.T("chart.emptyMonth"));
-                    structureChart.ShowEmpty(Localization.T("chart.emptyMonth"));
-                    trendChart.ShowEmpty(Localization.T("chart.emptyYear"));
+                    deptChart.ShowEmpty(NoPayrollText("chart.emptyMonth"));
+                    structureChart.ShowEmpty(NoPayrollText("chart.emptyMonth"));
+                    trendChart.ShowEmpty(NoPayrollText("chart.emptyYear"));
                     hoursChart.ShowEmpty(Localization.T("chart.emptyEmployees"));
                     footerText.Text = Localization.T("chart.noData");
                     return;
@@ -1585,7 +1614,7 @@ namespace PayrollClient.Views
                     _deptFilter = string.Empty;
 
                 ApplyDepartmentFilter();
-                if (departments.Count == 0) deptChart.ShowEmpty(Localization.T("chart.emptyMonth"));
+                if (departments.Count == 0) deptChart.ShowEmpty(NoPayrollText("chart.emptyMonth"));
 
                 // График 2: структура фонда
                 decimal grossTotal = data.TotalBaseSalary + data.TotalBonus + data.TotalSickVacationPay;
@@ -1642,7 +1671,7 @@ namespace PayrollClient.Views
                 _structureAll = slices;
                 _structureChart = structureChart;
                 ApplyStructureData();
-                if (slices.Count == 0) structureChart.ShowEmpty(Localization.T("chart.emptyMonth"));
+                if (slices.Count == 0) structureChart.ShowEmpty(NoPayrollText("chart.emptyMonth"));
 
                 // График 3: годовая динамика.
                 // Строки по месяцам и кафедрам нужны кнопке «Кафедра»: при
@@ -1736,9 +1765,9 @@ namespace PayrollClient.Views
             }
             catch (Exception ex)
             {
-                deptChart.ShowEmpty(Localization.T("chart.emptyMonth"));
-                structureChart.ShowEmpty(Localization.T("chart.emptyMonth"));
-                trendChart.ShowEmpty(Localization.T("chart.emptyYear"));
+                deptChart.ShowEmpty(NoPayrollText("chart.emptyMonth"));
+                structureChart.ShowEmpty(NoPayrollText("chart.emptyMonth"));
+                trendChart.ShowEmpty(NoPayrollText("chart.emptyYear"));
                 hoursChart.ShowEmpty(Localization.T("chart.emptyEmployees"));
                 footerText.Text = Localization.T("common.errorNetwork") + ex.Message;
             }
