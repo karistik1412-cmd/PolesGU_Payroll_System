@@ -9,90 +9,94 @@ namespace PayrollServer.Logic
         // Возвращает строку "Роль|UserID|Логин" при успешном входе, иначе null
         public string Authenticate(string login, string password)
         {
-            string passwordHash = SecurityHelper.ComputeHash(password);
+            // Логин приходит от пользователя: в поле он мог набрать его с пробелом
+            // или заглавными буквами. В SQL Server «admin» и «admin » — разные
+            // значения, поэтому сравнение идёт и по точному значению, и по
+            // приведённому к нижнему регистру без пробелов по краям.
+            string loginKey = (login ?? string.Empty).Trim().ToLowerInvariant();
+            string passwordHash = SecurityHelper.ComputeHash(password ?? string.Empty);
+
+            Log("попытка входа, логин «" + login + "», свёрнутый ключ «" + loginKey + "»");
 
             using (var conn = DbConnection.GetInstance().GetConnection())
             {
                 conn.Open();
-                string query = @"SELECT u.UserID, u.Login, r.RoleName
+
+                // Пароль сверяется в коде, а не в WHERE: так отказ можно объяснить
+                // точно (нет логина / другой пароль / нет роли), а не гадать по
+                // пустому результату запроса.
+                string query = @"SELECT TOP 1 u.UserID, u.Login, u.PasswordHash,
+                                        u.RoleID, r.RoleName
                                  FROM Users u
-                                 JOIN Roles r ON u.RoleID = r.RoleID
-                                 WHERE u.Login = @login AND u.PasswordHash = @pass";
+                                 LEFT JOIN Roles r ON u.RoleID = r.RoleID
+                                 WHERE LTRIM(RTRIM(LOWER(u.Login))) = @key
+                                 ORDER BY u.UserID";
 
                 using (var cmd = new SqlCommand(query, conn))
                 {
-                    cmd.Parameters.AddWithValue("@login", login);
-                    cmd.Parameters.AddWithValue("@pass", passwordHash);
+                    cmd.Parameters.AddWithValue("@key", loginKey);
 
                     using (var reader = cmd.ExecuteReader())
                     {
-                        if (reader.Read())
+                        if (!reader.Read())
                         {
-                            int userId = Convert.ToInt32(reader["UserID"]);
-                            string dbLogin = reader["Login"].ToString();
-                            string roleName = reader["RoleName"].ToString();
-                            return $"{roleName}|{userId}|{dbLogin}";
+                            reader.Close();
+                            Log("ОТКАЗ: логина «" + login + "» нет в таблице Users.");
+                            PrintKnownLogins(conn);
+                            return null;
                         }
+
+                        int userId = Convert.ToInt32(reader["UserID"]);
+                        string dbLogin = reader["Login"] == DBNull.Value ? string.Empty : reader["Login"].ToString();
+                        string dbHash = reader["PasswordHash"] == DBNull.Value
+                            ? string.Empty
+                            : reader["PasswordHash"].ToString().Trim();
+                        string roleName = reader["RoleName"] == DBNull.Value
+                            ? null
+                            : reader["RoleName"].ToString();
+                        reader.Close();
+
+                        if (!string.Equals(dbHash, passwordHash, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Log("ОТКАЗ: логин «" + dbLogin + "» найден, но пароль не совпадает.");
+                            Log("       в базе хеш: " + (dbHash.Length > 16 ? dbHash.Substring(0, 16) + "…" : dbHash));
+                            Log("       введён хеш: " + (passwordHash.Length > 16 ? passwordHash.Substring(0, 16) + "…" : passwordHash));
+                            Log("       смените пароль скриптом Database/Сброс-доступа.sql");
+                            return null;
+                        }
+
+                        if (string.IsNullOrEmpty(roleName))
+                        {
+                            Log("ОТКАЗ: у логина «" + dbLogin + "» нет роли (RoleID указывает в пустоту).");
+                            Log("       исправьте скриптом Database/Сброс-доступа.sql");
+                            return null;
+                        }
+
+                        Log("успешный вход: «" + dbLogin + "», роль «" + roleName + "»");
+                        return roleName + "|" + userId + "|" + dbLogin;
                     }
                 }
             }
 
-            // Причина отказа пишется в консоль сервера: иначе «Неверный логин
-            // или пароль» одинаково выглядит при опечатке в пароле, при
-            // лишнем пробеле в логине и при потерянной роли, и найти причину
-            // можно только вручную в базе.
-            ExplainFailure(login, passwordHash);
             return null;
         }
 
-        private void ExplainFailure(string login, string passwordHash)
+        // Сообщения пишутся и в консоль сервера, и в файл: при запуске из Visual
+        // Studio консоль видна, но её легко закрыть, а файл остаётся.
+        private static void Log(string message)
         {
+            string line = "[ВХОД] " + message;
+            Console.WriteLine(line);
+
             try
             {
-                using (var conn = DbConnection.GetInstance().GetConnection())
-                {
-                    conn.Open();
-
-                    string byLogin = @"SELECT u.UserID, u.PasswordHash, u.RoleID, r.RoleName
-                                       FROM Users u
-                                       LEFT JOIN Roles r ON u.RoleID = r.RoleID
-                                       WHERE u.Login = @login";
-                    using (var cmd = new SqlCommand(byLogin, conn))
-                    {
-                        cmd.Parameters.AddWithValue("@login", login);
-                        using (var reader = cmd.ExecuteReader())
-                        {
-                            if (!reader.Read())
-                            {
-                                Console.WriteLine("[ВХОД] Отказ: логина «" + login + "» нет в таблице Users.");
-                                reader.Close();
-                                PrintKnownLogins(conn);
-                                return;
-                            }
-
-                            string dbHash = reader["PasswordHash"] == DBNull.Value
-                                ? string.Empty
-                                : reader["PasswordHash"].ToString().Trim();
-                            string role = reader["RoleName"] == DBNull.Value ? null : reader["RoleName"].ToString();
-                            reader.Close();
-
-                            bool hashMatches = string.Equals(dbHash, passwordHash, StringComparison.OrdinalIgnoreCase);
-                            Console.WriteLine("[ВХОД] Логин «" + login + "» найден.");
-                            Console.WriteLine("[ВХОД]   пароль: " + (hashMatches ? "верный" : "НЕ совпадает"));
-                            Console.WriteLine("[ВХОД]   роль:   " + (role ?? "не найдена (RoleID указывает в пустоту)"));
-
-                            if (hashMatches && role == null)
-                                Console.WriteLine("[ВХОД]   причина отказа: у записи нет роли — выполните Database/Восстановление-доступа.sql");
-                            else if (!hashMatches)
-                                Console.WriteLine("[ВХОД]   причина отказа: другой пароль — сбросьте его скриптом Database/Восстановление-доступа.sql");
-                        }
-                    }
-                }
+                string dir = AppDomain.CurrentDomain.BaseDirectory;
+                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "login.log"),
+                    DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss") + "  " + message + Environment.NewLine);
             }
-            catch (Exception ex)
+            catch
             {
-                // Диагностика не должна мешать ответу клиенту
-                Console.WriteLine("[ВХОД] Диагностика недоступна: " + ex.Message);
+                // Журнал вспомогательный: если писать некуда, работаем дальше
             }
         }
 
@@ -105,7 +109,7 @@ namespace PayrollServer.Logic
                 {
                     var list = new System.Text.StringBuilder();
                     while (reader.Read()) list.Append("«").Append(reader.GetString(0)).Append("» ");
-                    Console.WriteLine("[ВХОД]   в базе есть логины: " + (list.Length == 0 ? "нет ни одного" : list.ToString()));
+                    Log("  в базе есть логины: " + (list.Length == 0 ? "нет ни одного" : list.ToString()));
                 }
             }
             catch (Exception ex)
