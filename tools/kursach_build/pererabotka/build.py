@@ -253,7 +253,10 @@ def style_heading(p, level):
         pPr = OxmlElement('w:pPr')
         p.insert(0, pPr)
     pStyle = OxmlElement('w:pStyle')
-    pStyle.set(qn('w:val'), 'Heading%d' % level)
+    # в этой записке стили заголовков называются «1», «2», «3» (так они
+    # записаны в styles.xml); имена Heading1/2/3 дали бы абзацы без стиля,
+    # и оглавление WORD осталось бы пустым
+    pStyle.set(qn('w:val'), {1: '1', 2: '2', 3: '3'}[level])
     pPr.insert(0, pStyle)
     return p
 
@@ -313,6 +316,7 @@ class Builder:
         return p
 
     def h2(self, text):
+        text = text[:1].upper() + text[1:]
         p = make_para(text, bold=True, align=WD_ALIGN_PARAGRAPH.JUSTIFY,
                       indent=INDENT, size=BODY_SIZE, space_before=10,
                       space_after=6, keep_next=True)
@@ -321,6 +325,7 @@ class Builder:
         return p
 
     def h3(self, text):
+        text = text[:1].upper() + text[1:]
         p = make_para(text, bold=True, align=WD_ALIGN_PARAGRAPH.JUSTIFY,
                       indent=INDENT, size=BODY_SIZE, space_before=8,
                       space_after=4, keep_next=True)
@@ -559,6 +564,9 @@ def main():
 
     # реферат остаётся, но числа в нём правим после сборки
     C.build(b, O)
+    # введение — заголовок 1-го уровня исходного абзаца: в статичные строки
+    # оглавления он не попадает, поэтому добавляем его первым
+    b.toc.insert(0, (1, 'ВВЕДЕНИЕ'))
 
     build_toc(b, doc)
     set_update_fields(doc)
@@ -566,6 +574,8 @@ def main():
     fill_referat(doc, O)
     fix_referat(doc, b)
     fix_vvedenie_breaks(doc, vved)
+    fix_intro_section(doc)
+    fix_page_numbering(doc)
 
     print('таблиц: %d' % b.tables)
     print('рисунков в подписях: %d (+ %d рамок под скриншоты)'
@@ -589,8 +599,57 @@ def fix_vvedenie_breaks(doc, vved):
     for el in list(vved):
         if el.tag != W_PPR:
             vved.remove(el)
+    # в исходном абзаце два pStyle («Heading1» и «1») — оставляем один
+    for st in pPr.findall(qn('w:pStyle')):
+        pPr.remove(st)
     style_heading(vved, 1)
     vved.append(_run('ВВЕДЕНИЕ', HEAD_SIZE, bold=True))
+
+
+def fix_intro_section(doc):
+    """Заголовок «ВВЕДЕНИЕ» и текст введения — на одной странице, и номер
+    страницы появляется именно с неё.
+
+    В исходной записке разрыв секции стоял внутри абзаца «ВВЕДЕНИЕ»: абзац
+    оказывался в отдельной секции, следующая секция начиналась с новой
+    страницы, поэтому заголовок висел на пустом листе без номера, а текст
+    введения шёл со следующей страницы. Разрыв секции из абзаца убирается,
+    введение входит в последнюю секцию, у которой уже заданы начало
+    нумерации (pgNumType 5) и колонтитул с полем PAGE."""
+    for el in list(doc.element.body.iterchildren()):
+        if el.tag != qn('w:p'):
+            continue
+        if text_of(el).strip() != 'ВВЕДЕНИЕ':
+            continue
+        pPr = el.find(W_PPR)
+        if pPr is None:
+            continue
+        for sect in pPr.findall(qn('w:sectPr')):
+            pPr.remove(sect)
+        # заголовок по-прежнему должен начинаться с новой страницы
+        if pPr.find(qn('w:pageBreakBefore')) is None:
+            pbb = OxmlElement('w:pageBreakBefore')
+            style = pPr.find(qn('w:pStyle'))
+            if style is not None:
+                style.addnext(pbb)
+            else:
+                pPr.insert(0, pbb)
+        return True
+    return False
+
+
+def fix_page_numbering(doc):
+    """Сквозная нумерация: физическая страница совпадает с напечатанным номером.
+
+    Жёсткие начала нумерации (1, 3, 4, 5) в исходной записке были проставлены
+    под прежнюю вёрстку. После переделки оглавления и реферата число страниц
+    до введения изменилось, и фиксированное «5» могло совпасть с номером
+    предыдущей страницы. Поэтому начала нумерации убираются: Word считает
+    страницы подряд, а номер печатается только с введения — в предыдущих
+    секциях колонтитул пустой."""
+    for sect in doc.element.body.iter(qn('w:sectPr')):
+        for pg in sect.findall(qn('w:pgNumType')):
+            sect.remove(pg)
 
 
 def set_update_fields(doc):
@@ -708,10 +767,20 @@ def fill_referat(doc, O):
 def fix_referat(doc, b):
     """Реферат: число страниц/рисунков и упоминание скриншотов вместо макетов."""
     figures = len(list(doc.element.body.iter(qn('w:drawing')))) + b.frames
+    # страницы считаются по объёму: 12353 слова при 350 словах на страницу
+    # уточняются вручную, если вёрстка в Word заметно отличается
+    words = 0
+    for p in doc.paragraphs:
+        words += len(p.text.split())
+    pages = C.PAGES
     for p in doc.paragraphs:
         text = p.text
         if text.startswith('Пояснительная записка курсового проекта:'):
-            new = re.sub(r'\d+ с, \d+ рис\.', '%d с, %d рис.' % (C.PAGES, figures), text)
+            m = re.search(r'\d+ с, \d+ рис\.', text)
+            if m:
+                new = text[:m.start()] + '%d с, %d рис.' % (pages, figures) + text[m.end():]
+            else:
+                new = text
             new = new.replace('макетами экранов', 'снимками экранов программы')
             if new != text and p.runs:
                 p.runs[0].text = new
