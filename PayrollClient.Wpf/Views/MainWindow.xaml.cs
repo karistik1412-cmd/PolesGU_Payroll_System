@@ -5,8 +5,10 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using Newtonsoft.Json;
 using PayrollClient.Controls;
@@ -3208,9 +3210,8 @@ namespace PayrollClient.Views
             });
             body.Children.Add(formula);
 
-            // Коэффициенты должностей — сразу под формулой, в рамке: это часть
-            // расшифровки оклада, а не примечание. Показываются должности той
-            // категории персонала, которая есть в расчёте.
+            // Справочник коэффициентов грузится один раз; раскрывается он
+            // по нажатию на ссылку «Коэффициенты должностей» ниже.
             LoadPositionCoefficients();
             UIElement coefficients = PositionCoefficientsHint();
             if (coefficients != null) body.Children.Add(coefficients);
@@ -3361,96 +3362,183 @@ namespace PayrollClient.Views
             });
         }
 
-        // Коэффициенты должностей под формулой. Таблица маленькая (до десятка
-        // строк), поэтому выводится целиком: бухгалтеру нужно видеть, из какого
-        // коэффициента получился оклад, не открывая справочник должностей.
+        // «Коэффициенты должностей» в блоке формулы — подчёркнутая ссылка.
+        // По нажатию под ней выпадает окошко со всем справочником должностей:
+        // название, коэффициент и оклад за полную норму. Щелчок мимо окошка
+        // или повторное нажатие на ссылку его закрывают.
         private UIElement PositionCoefficientsHint()
         {
-            // Если справочник пуст, честно пишем почему: пустая строка выглядела
-            // бы как «коэффициентов нет», хотя причина может быть в базе данных.
+            TextBlock caption = new TextBlock
+            {
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
+            Hyperlink link = new Hyperlink(new Run(Localization.T("payroll.coefficients")))
+            {
+                Foreground = Res("PrimaryGreen"),
+                TextDecorations = TextDecorations.Underline,
+                ToolTip = Localization.T("payroll.coefficientsHint")
+            };
+            caption.Inlines.Add(link);
+
+            Popup dropdown = new Popup
+            {
+                PlacementTarget = caption,
+                Placement = PlacementMode.Bottom,
+                StaysOpen = false,
+                AllowsTransparency = true,
+                VerticalOffset = 4
+            };
+
+            // Щелчок мимо окошка закрывает его раньше, чем срабатывает Click
+            // по ссылке: без этого флага ссылка тут же открыла бы его снова.
+            bool closedByOutsideClick = false;
+            dropdown.Closed += (s, e) =>
+            {
+                closedByOutsideClick = true;
+                // Флаг снимается на следующем проходе диспетчера, уже после
+                // того как Click по ссылке (если он был) отработает.
+                Dispatcher.BeginInvoke(DispatcherPriority.Input,
+                    new Action(() => closedByOutsideClick = false));
+            };
+
+            link.Click += (s, e) =>
+            {
+                if (closedByOutsideClick) return;
+
+                if (dropdown.IsOpen)
+                {
+                    dropdown.IsOpen = false;
+                    return;
+                }
+
+                // Окошко собирается при первом открытии, а если при загрузке
+                // экрана справочник не пришёл (например, сервер старой сборки) —
+                // запрашивается ещё раз.
+                if (dropdown.Child == null || _positionCoefficients == null ||
+                    _positionCoefficients.Rows.Count == 0)
+                {
+                    if (_positionCoefficients == null || _positionCoefficients.Rows.Count == 0)
+                        LoadPositionCoefficients();
+                    dropdown.Child = BuildCoefficientsPopup();
+                }
+                dropdown.IsOpen = true;
+            };
+
+            StackPanel host = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            host.Children.Add(caption);
+            return host;
+        }
+
+        // Окошко справочника коэффициентов: таблица из трёх столбцов,
+        // при большом числе должностей — с прокруткой.
+        private Border BuildCoefficientsPopup()
+        {
+            StackPanel body = new StackPanel { Orientation = Orientation.Vertical };
+
             if (_positionCoefficients == null || _positionCoefficients.Rows.Count == 0)
             {
-                return new TextBlock
+                // Пустое окошко выглядело бы как «не работает», поэтому
+                // причина пишется прямо в нём.
+                body.Children.Add(new TextBlock
                 {
                     Text = Localization.T("payroll.coefficientsEmpty"),
                     Style = (Style)Application.Current.Resources["HintText"],
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 6, 0, 0)
-                };
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 420
+                });
+            }
+            else
+            {
+                Grid grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+
+                AddCoefficientRow(grid, Localization.T("payroll.coeffPosition"),
+                    Localization.T("payroll.coeffValue"),
+                    Localization.T("payroll.coeffSalary"), true);
+
+                foreach (DataRow row in _positionCoefficients.Rows)
+                {
+                    decimal coefficient = Convert.ToDecimal(row["Coefficient"]);
+                    decimal salary = row.Table.Columns.Contains("CalcSalary")
+                        ? Convert.ToDecimal(row["CalcSalary"])
+                        : Math.Round(300.00m * coefficient, 2);
+
+                    AddCoefficientRow(grid,
+                        Localization.Term(row["PositionName"].ToString()),
+                        coefficient.ToString("0.00"),
+                        salary.ToString("N2"),
+                        false);
+                }
+
+                body.Children.Add(new ScrollViewer
+                {
+                    Content = grid,
+                    MaxHeight = 320,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Margin = new Thickness(0, 0, 6, 0)
+                });
             }
 
-            // Категория 0 — «не определена» (старая база без колонки Category):
-            // тогда показываем все должности, иначе — только нужную категорию.
-            int category = PayrollPositionCategory();
-            List<DataRow> rows = _positionCoefficients.Rows.Cast<DataRow>()
-                .Where(r => category <= 0 || !_positionCoefficients.Columns.Contains("Category")
-                            || Convert.ToInt32(r["Category"]) <= 0
-                            || Convert.ToInt32(r["Category"]) == category)
-                .ToList();
-            if (rows.Count == 0)
-                rows = _positionCoefficients.Rows.Cast<DataRow>().ToList();
-
-            // Рамка вокруг блока: он относится к расшифровке оклада и не должен
-            // теряться между формулой и пояснением о половинах месяца.
             Border frame = new Border
             {
-                Background = (Brush)Application.Current.Resources["MintPale"],
+                Background = (Brush)Application.Current.Resources["CardBg"],
                 BorderBrush = (Brush)Application.Current.Resources["Border"],
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(12, 8, 12, 8),
-                Margin = new Thickness(0, 8, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            StackPanel panel = new StackPanel
-            {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            panel.Children.Add(new TextBlock
-            {
-                Text = Localization.T("payroll.coefficients"),
-                Style = (Style)Application.Current.Resources["FieldLabel"],
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 6)
-            });
-
-            WrapPanel chips = new WrapPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                MaxWidth = 980
-            };
-            foreach (DataRow row in rows)
-            {
-                decimal coefficient = Convert.ToDecimal(row["Coefficient"]);
-                decimal salary = row.Table.Columns.Contains("CalcSalary")
-                    ? Convert.ToDecimal(row["CalcSalary"])
-                    : Math.Round(300.00m * coefficient, 2);
-
-                Border chip = new Border
+                Margin = new Thickness(0, 6, 0, 0),
+                MinWidth = 480,
+                MaxWidth = 660,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = body,
+                // Тень отделяет окошко от таблицы расчёта
+                Effect = new DropShadowEffect
                 {
-                    Background = (Brush)Application.Current.Resources["CardBg"],
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(8, 3, 8, 3),
-                    Margin = new Thickness(0, 0, 6, 6)
-                };
-                TextBlock text = new TextBlock
-                {
-                    FontSize = 11,
-                    Foreground = (Brush)Application.Current.Resources["TextPrimary"],
-                    Text = string.Format("{0} — {1:0.00} ({2:N2} р.)",
-                        Localization.Term(row["PositionName"].ToString()), coefficient, salary),
-                    ToolTip = Localization.T("payroll.coefficientHint")
-                };
-                chip.Child = text;
-                chips.Children.Add(chip);
-            }
-
-            panel.Children.Add(chips);
-            frame.Child = panel;
+                    BlurRadius = 14,
+                    ShadowDepth = 2,
+                    Opacity = 0.18,
+                    Color = Colors.Black
+                }
+            };
             return frame;
+        }
+
+        // Одна строка окошка коэффициентов. Строка заголовка — полужирная.
+        private static void AddCoefficientRow(Grid grid, string position, string coefficient, string salary, bool header)
+        {
+            int index = grid.RowDefinitions.Count;
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            string[] cells = { position, coefficient, salary };
+            for (int i = 0; i < cells.Length; i++)
+            {
+                TextBlock cell = new TextBlock
+                {
+                    Text = cells[i],
+                    FontSize = 11,
+                    Margin = new Thickness(0, header ? 0 : 3, 8, header ? 5 : 3),
+                    TextWrapping = i == 0 ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                    TextAlignment = i == 0 ? TextAlignment.Left : TextAlignment.Right,
+                    FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = (Brush)Application.Current.Resources[header ? "TextSecondary" : "TextPrimary"],
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                if (i == 2) cell.ToolTip = Localization.T("payroll.coefficientHint");
+
+                Grid.SetRow(cell, index);
+                Grid.SetColumn(cell, i);
+                grid.Children.Add(cell);
+            }
         }
 
         // Категория персонала, к которой относится расчёт: у профессорско-
