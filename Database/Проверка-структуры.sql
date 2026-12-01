@@ -47,3 +47,13 @@ IF COL_LENGTH('dbo.Positions', 'Coefficient') IS NOT NULL
 ELSE
     PRINT N'Колонки Coefficient в dbo.Positions нет — расчёт оклада её ждёт (PayrollService.cs, строка 162).';
 GO
+
+-- 3. Показать коэффициенты должностей, которые клиент выводит на экране
+--    «Расчёт зарплаты» (команда GET_POSITION_COEFFICIENTS). Если запрос
+--    вернул пустую таблицу — значит справочник не заполнен, и на экране
+--    будет подпись «коэффициенты не загружены».
+SELECT PositionID, PositionName, Coefficient,
+       ROUND(300.0 * Coefficient, 2) AS SalaryForFullNorm
+FROM dbo.Positions
+WHERE Coefficient IS NOT NULL AND Coefficient > 0
+ORDER BY Coefficient;

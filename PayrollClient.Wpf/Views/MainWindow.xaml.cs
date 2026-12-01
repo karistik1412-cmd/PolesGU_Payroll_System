@@ -3208,6 +3208,13 @@ namespace PayrollClient.Views
             });
             body.Children.Add(formula);
 
+            // Коэффициенты должностей — сразу под формулой, в рамке: это часть
+            // расшифровки оклада, а не примечание. Показываются должности той
+            // категории персонала, которая есть в расчёте.
+            LoadPositionCoefficients();
+            UIElement coefficients = PositionCoefficientsHint();
+            if (coefficients != null) body.Children.Add(coefficients);
+
             // Общее сведение про половины месяца — отдельно, ниже формулы
             TextBlock halves = new TextBlock
             {
@@ -3219,13 +3226,6 @@ namespace PayrollClient.Views
                 Margin = new Thickness(0, 6, 0, 0)
             };
             body.Children.Add(halves);
-
-            // Коэффициенты должностей — из справочника Positions. Показываются
-            // те, что относятся к категории персонала, представленной в расчёте:
-            // иначе в списке оказались бы и должности ППС, и должности персонала.
-            LoadPositionCoefficients();
-            UIElement coefficients = PositionCoefficientsHint();
-            if (coefficients != null) body.Children.Add(coefficients);
 
             _formulaDetail = new TextBlock
             {
@@ -3366,8 +3366,18 @@ namespace PayrollClient.Views
         // коэффициента получился оклад, не открывая справочник должностей.
         private UIElement PositionCoefficientsHint()
         {
+            // Если справочник пуст, честно пишем почему: пустая строка выглядела
+            // бы как «коэффициентов нет», хотя причина может быть в базе данных.
             if (_positionCoefficients == null || _positionCoefficients.Rows.Count == 0)
-                return null;
+            {
+                return new TextBlock
+                {
+                    Text = Localization.T("payroll.coefficientsEmpty"),
+                    Style = (Style)Application.Current.Resources["HintText"],
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 6, 0, 0)
+                };
+            }
 
             // Категория 0 — «не определена» (старая база без колонки Category):
             // тогда показываем все должности, иначе — только нужную категорию.
@@ -3380,21 +3390,30 @@ namespace PayrollClient.Views
             if (rows.Count == 0)
                 rows = _positionCoefficients.Rows.Cast<DataRow>().ToList();
 
-            // Строка подписи и чипы коэффициентов — в две строки: при большом
-            // числе должностей горизонтальная панель не влезала по ширине.
+            // Рамка вокруг блока: он относится к расшифровке оклада и не должен
+            // теряться между формулой и пояснением о половинах месяца.
+            Border frame = new Border
+            {
+                Background = (Brush)Application.Current.Resources["MintPale"],
+                BorderBrush = (Brush)Application.Current.Resources["Border"],
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 8, 12, 8),
+                Margin = new Thickness(0, 8, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
             StackPanel panel = new StackPanel
             {
                 Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 8, 0, 0)
+                HorizontalAlignment = HorizontalAlignment.Center
             };
             panel.Children.Add(new TextBlock
             {
                 Text = Localization.T("payroll.coefficients"),
-                Style = (Style)Application.Current.Resources["HintText"],
-                VerticalAlignment = VerticalAlignment.Center,
+                Style = (Style)Application.Current.Resources["FieldLabel"],
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 4)
+                Margin = new Thickness(0, 0, 0, 6)
             });
 
             WrapPanel chips = new WrapPanel
@@ -3412,7 +3431,7 @@ namespace PayrollClient.Views
 
                 Border chip = new Border
                 {
-                    Background = (Brush)Application.Current.Resources["MintPale"],
+                    Background = (Brush)Application.Current.Resources["CardBg"],
                     CornerRadius = new CornerRadius(10),
                     Padding = new Thickness(8, 3, 8, 3),
                     Margin = new Thickness(0, 0, 6, 6)
@@ -3430,7 +3449,8 @@ namespace PayrollClient.Views
             }
 
             panel.Children.Add(chips);
-            return panel;
+            frame.Child = panel;
+            return frame;
         }
 
         // Категория персонала, к которой относится расчёт: у профессорско-
