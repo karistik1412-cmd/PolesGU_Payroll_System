@@ -108,8 +108,10 @@ namespace PayrollClient.Views
         private int _payrollHalf = 2;
 
         // Коэффициенты должностей: нужны для подсказки под формулой расчёта.
-        // Загружаются один раз при открытии раздела и обновляются вместе с расчётом.
+        // Загружаются один раз: подсказка перестраивается при каждой смене
+        // этапа выплаты, и без флага справочник запрашивался бы каждый раз.
         private DataTable _positionCoefficients;
+        private bool _positionCoefficientsLoaded;
 
         // «Сотрудник — должность» для расшифровки оклада в строке расчёта
         private readonly Dictionary<int, string> _employeePositions = new Dictionary<int, string>();
@@ -130,6 +132,11 @@ namespace PayrollClient.Views
 
         // Плашка «табеля за месяц нет» над таблицей расчёта
         private Border _payrollNotice;
+
+        // Подсказка под таблицей расчёта. Перестраивается при смене этапа:
+        // у аванса и у месяца разные формулы, и подпись должна меняться
+        // вместе с таблицей, а не оставаться от предыдущего этапа.
+        private StackPanel _formulaHost;
 
         // Подавление реакции на программную установку этапа выплаты
         private bool _suppressStageChange;
@@ -1738,20 +1745,20 @@ namespace PayrollClient.Views
                 if (hours.Count == 0) hoursChart.ShowEmpty(Localization.T("chart.emptyEmployees"));
                 else ApplyHoursFilter();
 
-                // Первые три графика живут на сохранённых расчётах, четвёртый —
-                // на табеле. Если расчётов за месяц нет, а часы есть, это стоит
-                // объяснить, иначе выглядит как ошибка.
-                bool hasSavedPayroll = departments.Count > 0 || slices.Count > 0 ||
-                                       _trendNet.Any(v => v > 0) || _trendGross.Any(v => v > 0) ||
-                                       _trendAllNet.Any(v => v > 0) || _trendAllGross.Any(v => v > 0);
+                // Первые три графика показывают расчёт за месяц (сохранённый, а
+                // если его нет — посчитанный сейчас по табелю), четвёртый — табель.
+                bool hasPayroll = departments.Count > 0 || slices.Count > 0 ||
+                                  _trendNet.Any(v => v > 0) || _trendGross.Any(v => v > 0) ||
+                                  _trendAllNet.Any(v => v > 0) || _trendAllGross.Any(v => v > 0);
 
-                // Месяц ещё не закончился: графики фонда показывают только
-                // прошедшую часть, и это стоит сказать прямо — иначе суммы
-                // выглядят как итог за весь месяц
+                // Месяц ещё не закончился: суммы — только за прошедшие дни, и
+                // это стоит сказать прямо, иначе они выглядят как итог за месяц.
+                // Сохранять такой месяц по-прежнему нельзя, но график теперь его
+                // показывает — раньше на месте текущего месяца стоял ноль.
                 bool monthInProgress = PeriodCalendar.IsPeriodInProgress(year, month);
-                if (monthInProgress && hasSavedPayroll)
+                if (monthInProgress && hasPayroll)
                     ShowChartHint(Localization.T("chart.monthInProgress"));
-                else if (!hasSavedPayroll && hours.Count > 0)
+                else if (!hasPayroll && hours.Count > 0)
                     ShowChartHint(Localization.T("chart.emptyHoursData"));
                 else
                     ShowChartHint(null);
@@ -3366,9 +3373,10 @@ namespace PayrollClient.Views
             Grid.SetRow(_payrollNotice, 1);
             pageHost.Children.Add(_payrollNotice);
 
-            UIElement formulaHint = PayrollFormulaHint();
-            Grid.SetRow(formulaHint, 3);
-            pageHost.Children.Add(formulaHint);
+            _formulaHost = new StackPanel();
+            _formulaHost.Children.Add(PayrollFormulaHint());
+            Grid.SetRow(_formulaHost, 3);
+            pageHost.Children.Add(_formulaHost);
 
             // Расчёт выполняется сразу при входе в раздел и при любой смене
             // периода или этапа: таблица никогда не остаётся пустой, а данные
@@ -3481,6 +3489,24 @@ namespace PayrollClient.Views
             lblPageSubtitle.Visibility = Visibility.Visible;
         }
 
+        // Подсказка с формулой зависит от этапа выплаты: у аванса и у итога
+        // за месяц формулы разные. Раньше она строилась один раз при открытии
+        // раздела и при переключении этапа оставалась прежней — выглядело так,
+        // будто формула одна и та же.
+        private void RefreshFormulaHint()
+        {
+            if (_formulaHost == null) return;
+
+            _formulaHost.Children.Clear();
+            double offset = _formulaHost.TranslatePoint(new Point(0, 0), this).Y;
+            _formulaHost.Children.Add(PayrollFormulaHint());
+
+            // Подсказка стоит под таблицей: после перестройки она может стать
+            // выше прежней, и без прокрутки её нижняя часть осталась бы за
+            // краем окна.
+            if (offset > 0) _formulaHost.BringIntoView();
+        }
+
         private RadioButton StageRadio(string text, int mode)
         {
             RadioButton radio = new RadioButton
@@ -3498,6 +3524,7 @@ namespace PayrollClient.Views
 
                 _payrollHalf = mode;
                 RefreshStageHint();
+                RefreshFormulaHint();
                 OnCalculatePayroll(s, e);
             };
             return radio;
@@ -3585,6 +3612,11 @@ namespace PayrollClient.Views
                 AddFormulaSign(formula, " + ");
                 AddFormulaPart(formula, Localization.T("payroll.partSick"), null, "payroll.detailSick");
                 AddFormulaSign(formula, ") − ");
+                // В таблице эта колонка называется «Вычет, руб.»: налоговый
+                // вычет, а не удержание. Раньше в формуле стояло «Удержание» —
+                // рядом с вычетом это читалось как одна и та же величина.
+                AddFormulaPart(formula, Localization.T("payroll.partExemption"), null, "payroll.detailExemption");
+                AddFormulaSign(formula, " − ");
                 AddFormulaPart(formula, Localization.T("payroll.partTax"), null, "payroll.detailTax");
                 AddFormulaSign(formula, " − ");
                 AddFormulaPart(formula, Localization.T("payroll.partFszen"), null, "payroll.detailFszen");
@@ -3816,7 +3848,7 @@ namespace PayrollClient.Views
                     _positionCoefficients.Rows.Count == 0)
                 {
                     if (_positionCoefficients == null || _positionCoefficients.Rows.Count == 0)
-                        LoadPositionCoefficients();
+                        LoadPositionCoefficients(force: true);
                     dropdown.Child = BuildCoefficientsPopup();
                 }
                 dropdown.IsOpen = true;
@@ -3957,14 +3989,22 @@ namespace PayrollClient.Views
 
         // Справочник коэффициентов: одна команда к серверу, поэтому загрузка
         // выполняется вместе с расчётом и не тормозит открытие раздела.
-        private void LoadPositionCoefficients()
+        private void LoadPositionCoefficients(bool force = false)
         {
+            // Справочник нужен только для расшифровки оклада, но подсказка
+            // перестраивается при каждой смене этапа — без этой проверки
+            // справочник запрашивался бы у сервера на каждый щелчок.
+            if (!force && _positionCoefficientsLoaded) return;
+
             try
             {
                 NetworkMessage response = new ServerConnection().SendRequest(
                     new NetworkMessage { Command = "GET_POSITION_COEFFICIENTS" });
                 if (response != null && response.IsSuccess && !string.IsNullOrWhiteSpace(response.Data))
+                {
                     _positionCoefficients = JsonConvert.DeserializeObject<DataTable>(response.Data);
+                    _positionCoefficientsLoaded = true;
+                }
             }
             catch
             {
