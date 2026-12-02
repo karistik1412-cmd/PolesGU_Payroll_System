@@ -124,6 +124,11 @@
     <Compile Include="..\PayrollServer\Logic\PayrollRules.cs">
       <Link>Services\PayrollRules.cs</Link>
     </Compile>
+    <!-- Календарь расчётного периода (рабочие дни, «месяц ещё идёт») — тоже
+         общий файл: экран табеля и расчёт должны считать дни одинаково. -->
+    <Compile Include="..\PayrollServer\Logic\PeriodCalendar.cs">
+      <Link>Services\PeriodCalendar.cs</Link>
+    </Compile>
     <Compile Include="Views\LoginWindow.xaml.cs">
       <DependentUpon>LoginWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
