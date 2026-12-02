@@ -233,6 +233,22 @@ namespace PayrollServer.Network
                 response.Data = JsonConvert.SerializeObject(importRes);
                 response.IsSuccess = true;
             }
+            else if (request.Command == "SET_PENALTY")
+            {
+                // Формат Data: "месяц|год|EmployeeID|сумма"
+                string[] parts = (request.Data ?? "").Split('|');
+                if (parts.Length < 4) throw new ArgumentException("Некорректные параметры удержания.");
+
+                int month = int.Parse(parts[0]);
+                int year = int.Parse(parts[1]);
+                int employeeId = int.Parse(parts[2]);
+                decimal penalty = Convert.ToDecimal(parts[3], CultureInfo.InvariantCulture);
+
+                bool ok = _timesheetService.SetPenalty(month, year, employeeId, penalty);
+                response.IsSuccess = ok;
+                response.Data = "OK";
+                if (!ok) response.ErrorMessage = "Не удалось сохранить удержание.";
+            }
             else if (request.Command == "CLEAR_TIMESHEETS")
             {
                 int month;

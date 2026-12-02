@@ -1744,7 +1744,14 @@ namespace PayrollClient.Views
                 bool hasSavedPayroll = departments.Count > 0 || slices.Count > 0 ||
                                        _trendNet.Any(v => v > 0) || _trendGross.Any(v => v > 0) ||
                                        _trendAllNet.Any(v => v > 0) || _trendAllGross.Any(v => v > 0);
-                if (!hasSavedPayroll && hours.Count > 0)
+
+                // Месяц ещё не закончился: графики фонда показывают только
+                // прошедшую часть, и это стоит сказать прямо — иначе суммы
+                // выглядят как итог за весь месяц
+                bool monthInProgress = TimesheetService.IsPeriodInProgress(year, month);
+                if (monthInProgress && hasSavedPayroll)
+                    ShowChartHint(Localization.T("chart.monthInProgress"));
+                else if (!hasSavedPayroll && hours.Count > 0)
                     ShowChartHint(Localization.T("chart.emptyHoursData"));
                 else
                     ShowChartHint(null);
@@ -2711,6 +2718,7 @@ namespace PayrollClient.Views
 
             BuildTimesheetColumns(grid);
             grid.ContextMenu = BuildTimesheetContextMenu();
+            grid.CellEditEnding += OnTimesheetCellEditEnding;
             grid.CellEditEnding += (s, e) => ScheduleTimesheetRecalc();
 
             // Одиночный клик по ФИО начинает правку ячейки — так пользователь
@@ -2842,6 +2850,109 @@ namespace PayrollClient.Views
             LoadTimesheet();
         }
 
+        // Удержание записывается в базу сразу после правки ячейки.
+        //
+        // Раньше сумма жила только в таблице на экране и уходила на сервер по
+        // кнопке «Сохранить»: «Обновить» или переход на другую вкладку
+        // перечитывали табель из базы, и введённое значение исчезало.
+        private void OnTimesheetCellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+        {
+            if (e.EditAction != DataGridEditAction.Commit) return;
+
+            DataGrid grid = sender as DataGrid;
+            if (grid == null || _timesheet == null) return;
+
+            int editable = EditableTimesheetColumnIndex(grid);
+            if (editable < 0 || e.Column == null || grid.Columns.IndexOf(e.Column) != editable) return;
+
+            DataRowView rowView = e.Row == null ? null : e.Row.Item as DataRowView;
+            if (rowView == null) return;
+
+            DataRow row = rowView.Row;
+            object idRaw = GetCell(row, "EmployeeID");
+            if (idRaw == null) return;
+
+            int employeeId = (int)ParseNumber(idRaw);
+
+            // Сумма берётся из редактора ячейки: в строке таблицы она появится
+            // только после того, как правка будет зафиксирована
+            decimal penalty;
+            TextBox editor = e.EditingElement as TextBox;
+            if (editor != null && !TryParseMoney(editor.Text, out penalty))
+                penalty = ParseNumber(GetCell(row, "Удержание, руб."));
+
+            // Значение в таблицу — сразу, чтобы экран и база совпадали
+            DataColumn penaltyColumn = FindColumn(_timesheet, "Удержание, руб.");
+            if (penaltyColumn != null) row[penaltyColumn] = penalty;
+
+            SavePenaltyToServer(employeeId, penalty);
+        }
+
+        // Отправка удержания на сервер. Строка табеля создаётся при необходимости,
+        // поэтому удержание можно ввести и до заполнения табеля за месяц.
+        private void SavePenaltyToServer(int employeeId, decimal penalty)
+        {
+            try
+            {
+                string data = string.Format(CultureInfo.InvariantCulture, "{0}|{1}|{2}|{3}",
+                    _selectedMonth, _selectedYear, employeeId, penalty);
+
+                NetworkMessage response = new ServerConnection().SendRequest(new NetworkMessage
+                {
+                    Command = "SET_PENALTY",
+                    Data = data
+                });
+
+                if (response == null || !response.IsSuccess)
+                {
+                    string reason = response == null
+                        ? Localization.T("common.errorNetwork")
+                        : response.ErrorMessage;
+                    MessageBox.Show(Localization.T("ts.penaltySaveFailed", reason),
+                        Localization.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                UpdateTimesheetFooter();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Localization.T("ts.penaltySaveFailed", ex.Message),
+                    Localization.T("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        // Разбор суммы, введённой в ячейку: «1 200,50», «1200.5», «1200,5».
+        // Пустая ячейка — это ноль: удержание снимается.
+        private static bool TryParseMoney(string text, out decimal value)
+        {
+            value = 0m;
+            if (string.IsNullOrWhiteSpace(text)) return true;
+
+            // Пробелы (в том числе неразрывные) — разделители разрядов
+            string clean = text.Replace(" ", string.Empty)
+                               .Replace("\u00A0", string.Empty)
+                               .Replace("\u202F", string.Empty)
+                               .Trim();
+
+            if (clean.Length == 0) return true;
+
+            // «1.200,50» / «1,200.50»: последний разделитель — десятичный
+            int lastComma = clean.LastIndexOf(',');
+            int lastDot = clean.LastIndexOf('.');
+            if (lastComma >= 0 && lastDot >= 0)
+            {
+                if (lastComma > lastDot) clean = clean.Replace(".", string.Empty).Replace(',', '.');
+                else clean = clean.Replace(",", string.Empty);
+            }
+            else
+            {
+                clean = clean.Replace(',', '.');
+            }
+
+            return decimal.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out value);
+        }
+
         private void CommitTimesheetEdit()
         {
             if (_timesheetGrid == null) return;
@@ -2910,11 +3021,13 @@ namespace PayrollClient.Views
                 Localization.T("ts.sick"), sick,
                 Localization.T("ts.vacation"), vacation) +
                 (penalty > 0m
-                    ? string.Format("  |  {0}: {1}", Localization.T("ts.penalty"), penalty.ToString("N2"))
+                    ? string.Format("  |  {0}: {1:N2}", Localization.T("ts.penalty"), penalty)
                     : string.Empty) +
-                // Введённое удержание живёт в таблице до нажатия «Сохранить»:
-                // об этом стоит напомнить, иначе значение выглядит сохранённым
-                (penalty > 0m ? "  •  " + Localization.T("ts.penaltyNotSaved") : string.Empty);
+                // Удержание сохраняется сразу после правки; напоминание о
+                // незаконченном месяце относится ко дням и часам
+                (TimesheetService.IsPeriodInProgress(_selectedYear, _selectedMonth)
+                    ? "  •  " + Localization.T("ts.periodInProgress")
+                    : string.Empty);
         }
 
         private static object GetCell(DataRow row, string column)
@@ -3075,7 +3188,11 @@ namespace PayrollClient.Views
                         FullName = Convert.ToString(GetCell(row, "ФИО")),
                         Rate = ParseNumber(GetCell(row, "Rate")),
                         DaysWorked = (int)ParseNumber(GetCell(row, "Отработано, дн.")),
-                        NormDays = (int)ParseNumber(GetCell(row, "Норма, дн.")),
+                        // Норма в базе — за весь месяц. Для незаконченного месяца на
+                        // экране она показана за прошедшие дни; если отправить это
+                        // значение, в базе осталась бы укороченная норма.
+                        NormDays = Math.Max((int)ParseNumber(GetCell(row, "Норма, дн.")),
+                            TimesheetService.GetWorkingDaysInMonth(_selectedYear, _selectedMonth)),
                         HoursWorked = ParseNumber(GetCell(row, "Отработано, ч.")),
                         NormHours = ParseNumber(GetCell(row, "Норма, ч.")),
                         HasHours = true,
@@ -3242,8 +3359,8 @@ namespace PayrollClient.Views
             Grid.SetRow(card, 2);
             pageHost.Children.Add(card);
 
-            // Предупреждение «табеля за месяц нет»: норма дней в расчёте —
-            // это не отработанное время, и об этом нужно сказать до таблицы
+            // Предупреждение над таблицей: месяц ещё не закончился (суммы —
+            // только за прошедшие дни) либо табеля за месяц нет вовсе
             _payrollNotice = PayrollNoticeBar();
             _payrollNotice.Visibility = Visibility.Collapsed;
             Grid.SetRow(_payrollNotice, 1);
@@ -3298,8 +3415,20 @@ namespace PayrollClient.Views
                 return;
             }
 
+            bool sectionIncomplete = _payrollResult.Rows.Count > 0 &&
+                                     _payrollResult.Columns.Contains("Период не закончен") &&
+                                     ToFlag(_payrollResult.Rows[0]["Период не закончен"]);
             bool hasTimesheet = _payrollResult.Rows.Count > 0 &&
                                 ToFlag(_payrollResult.Rows[0]["Табель за месяц"]);
+
+            // Период ещё не прошёл — это главное, что нужно сказать про суммы:
+            // они посчитаны только за прошедшие дни и не являются итоговыми
+            if (sectionIncomplete)
+            {
+                if (text != null) text.Text = Localization.T("payroll.periodPartialNotice");
+                _payrollNotice.Visibility = Visibility.Visible;
+                return;
+            }
 
             if (hasTimesheet)
             {
@@ -3369,7 +3498,6 @@ namespace PayrollClient.Views
                 // Аванс: только первая половина месяца
                 AddColumn(grid, "Ставка", 0.55, converter: "Rate");
                 AddColumn(grid, "Дни (1-я пол.), дн.", 0.8, converter: "Number", numeric: true);
-                AddTimesheetMarkColumn(grid);
                 AddColumn(grid, "Часы (1-я пол.), ч.", 0.8, converter: "Number", numeric: true);
                 AddColumn(grid, "Оклад (50%), руб.", 0.95, numeric: true);
                 AddColumn(grid, "Надбавка (50%), руб.", 0.95, numeric: true);
@@ -3380,7 +3508,6 @@ namespace PayrollClient.Views
             {
                 AddColumn(grid, "Ставка", 0.45, converter: "Rate");
                 AddColumn(grid, "Дни, дн.", 0.65, converter: "Number", numeric: true);
-                AddTimesheetMarkColumn(grid);
                 AddColumn(grid, "Часы, ч.", 0.65, converter: "Number", numeric: true);
                 AddColumn(grid, "Б / О, дн.", 0.6, converter: "Number", numeric: true);
                 AddColumn(grid, "Оклад, руб.", 0.85, numeric: true);
@@ -3395,55 +3522,6 @@ namespace PayrollClient.Views
                 AddColumn(grid, "2-я пол., руб.", 0.8, numeric: true);
                 AddColumn(grid, "К выплате, руб.", 0.9, numeric: true);
             }
-        }
-
-        // Пометка «нет в табеле»: у сотрудника нет строки в табеле за месяц,
-        // поэтому дни посчитаны по норме. Без пометки такие строки не отличить
-        // от отработанных, и кажется, что зарплата начислена за будущий месяц.
-        private void AddTimesheetMarkColumn(DataGrid grid)
-        {
-            if (_payrollResult == null || !_payrollResult.Columns.Contains("Нет строки в табеле"))
-                return;
-
-            const string markColumn = "Пометка табеля";
-            if (!_payrollResult.Columns.Contains(markColumn))
-                _payrollResult.Columns.Add(markColumn, typeof(string));
-
-            bool anyMissing = false;
-            foreach (DataRow row in _payrollResult.Rows)
-            {
-                bool missing = ToFlag(row["Нет строки в табеле"]);
-                if (missing) anyMissing = true;
-                row[markColumn] = missing ? "!" : string.Empty;
-            }
-
-            // Помечать нечего — столбец не нужен и только занимает место
-            if (!anyMissing) return;
-
-            DataGridTextColumn column = new DataGridTextColumn
-            {
-                Header = "!",
-                Binding = new System.Windows.Data.Binding("[" + markColumn + "]"),
-                Width = new DataGridLength(0.35, DataGridLengthUnitType.Star),
-                ElementStyle = MarkStyle(),
-                IsReadOnly = true
-            };
-
-            grid.Columns.Add(column);
-        }
-
-        // Знак «!» для строк без табеля — заметный, но не кричащий
-        private static Style MarkStyle()
-        {
-            Style style = new Style(typeof(TextBlock));
-            style.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Center));
-            style.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
-            style.Setters.Add(new Setter(TextBlock.FontWeightProperty, FontWeights.Bold));
-            style.Setters.Add(new Setter(TextBlock.ForegroundProperty,
-                new SolidColorBrush(Color.FromRgb(0xC0, 0x56, 0x21))));
-            style.Setters.Add(new Setter(ToolTipService.ToolTipProperty,
-                Localization.T("payroll.markHint")));
-            return style;
         }
 
         // Подсказка под таблицей расчёта. Показываем только саму формулу —
@@ -3515,18 +3593,6 @@ namespace PayrollClient.Views
                 Margin = new Thickness(0, 6, 0, 0)
             };
             body.Children.Add(halves);
-
-            // Что означает знак «!» в таблице расчёта
-            TextBlock legend = new TextBlock
-            {
-                Text = Localization.T("payroll.markLegend"),
-                Style = (Style)Application.Current.Resources["HintText"],
-                TextWrapping = TextWrapping.Wrap,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                TextAlignment = TextAlignment.Center,
-                Margin = new Thickness(0, 4, 0, 0)
-            };
-            body.Children.Add(legend);
 
             _formulaDetail = new TextBlock
             {
@@ -4043,6 +4109,16 @@ namespace PayrollClient.Views
             return ToFlag(_payrollResult.Rows[0]["Табель за месяц"]);
         }
 
+        // Расчёт сделан за незаконченный период (дни и часы — только за
+        // прошедшую часть месяца). Признак приходит с сервера.
+        private bool PayrollPeriodIncomplete()
+        {
+            if (_payrollResult == null || _payrollResult.Rows.Count == 0) return false;
+            if (!_payrollResult.Columns.Contains("Период не закончен")) return false;
+
+            return ToFlag(_payrollResult.Rows[0]["Период не закончен"]);
+        }
+
         private void OnSavePayroll(object sender, RoutedEventArgs e)
         {
             if (_payrollResult == null || _payrollResult.Rows.Count == 0)
@@ -4067,6 +4143,15 @@ namespace PayrollClient.Views
             if (!PayrollPeriodHasTimesheet())
             {
                 MessageBox.Show(Localization.T("payroll.noTimesheet"), Localization.T("common.attention"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            // Месяц ещё не прошёл: суммы верны только за прошедшие дни, и в
+            // графики как «зарплата за месяц» они попасть не должны.
+            if (PayrollPeriodIncomplete())
+            {
+                MessageBox.Show(Localization.T("payroll.periodPartialSave"), Localization.T("common.attention"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
