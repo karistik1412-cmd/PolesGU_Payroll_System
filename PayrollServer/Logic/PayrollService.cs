@@ -696,6 +696,163 @@ namespace PayrollServer.Logic
             return dt;
         }
 
+        // Убирает месяц из уже заполненных аналитических таблиц: устаревшие
+        // сохранённые суммы не должны складываться с расчётом вживую.
+        private static void RemoveMonthFromAnalytics(AnalyticsData data, int month)
+        {
+            RemoveMonthRows(data.DepartmentPayroll, month);
+            RemoveMonthRows(data.MonthlyTrend, month);
+            RemoveMonthRows(data.MonthlyTrendByDepartment, month);
+        }
+
+        private static void RemoveMonthRows(DataTable table, int month)
+        {
+            // Таблица по кафедрам за выбранный месяц помесячной колонки не имеет
+            // (в ней только текущий месяц), её чистит вызывающий код целиком.
+            if (table == null || !table.Columns.Contains("Month")) return;
+
+            for (int i = table.Rows.Count - 1; i >= 0; i--)
+            {
+                DataRow row = table.Rows[i];
+                if (row["Month"] != DBNull.Value && Convert.ToInt32(row["Month"]) == month)
+                    table.Rows.RemoveAt(i);
+            }
+        }
+
+        // Кафедры сотрудников по их идентификаторам. Нужны живому расчёту:
+        // первый график раскладывает фонд по кафедрам, а в расчёте их нет.
+        private static Dictionary<int, string> LoadEmployeeDepartments(SqlConnection conn)
+        {
+            var departments = new Dictionary<int, string>();
+            using (var cmd = new SqlCommand(
+                "SELECT e.EmployeeID, ISNULL(d.DepartmentName, N'') AS DepartmentName " +
+                "FROM Employees e LEFT JOIN Departments d ON e.DepartmentID = d.DepartmentID", conn))
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    departments[Convert.ToInt32(reader["EmployeeID"])] =
+                        reader["DepartmentName"] == DBNull.Value
+                            ? string.Empty
+                            : reader["DepartmentName"].ToString();
+                }
+            }
+            return departments;
+        }
+
+        // Есть ли сохранённый расчёт за месяц
+        private static bool HasSavedPayroll(SqlConnection conn, int month, int year)
+        {
+            using (var cmd = new SqlCommand(
+                "SELECT COUNT(*) FROM PayrollCalculations WHERE [Month] = @m AND [Year] = @y", conn))
+            {
+                cmd.Parameters.AddWithValue("@m", month);
+                cmd.Parameters.AddWithValue("@y", year);
+                return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+            }
+        }
+
+        // Выбранный месяц, которого нет в базе, считается вживую и подставляется
+        // в графики. Иначе экран показывал бы «нет сохранённых расчётов» там, где
+        // в разделе «Расчёт зарплаты» суммы уже посчитаны по табелю (так было с
+        // сентябрём: расчёт есть, а на графике ноль).
+        private void FillLiveMonth(SqlConnection conn, AnalyticsData data, int month, int year)
+        {
+            DataTable live = CalculatePayroll(month, year, 2);
+            if (live == null || !live.Columns.Contains("К выплате, руб.")) return;
+
+            // Кафедры сотрудников — одним запросом
+            Dictionary<int, string> departments = LoadEmployeeDepartments(conn);
+
+            const string noDept = "Без кафедры";
+            var byDept = new Dictionary<string, decimal[]>(StringComparer.OrdinalIgnoreCase);
+
+            decimal sumBase = 0m, sumBonus = 0m, sumSickVac = 0m, sumPenalty = 0m,
+                    sumDed = 0m, sumTax = 0m, sumFszen = 0m, sumUnion = 0m, sumNet = 0m;
+
+            foreach (DataRow row in live.Rows)
+            {
+                decimal baseSalary = ReadMoneyColumn(row, "Оклад, руб.");
+                decimal bonus = ReadMoneyColumn(row, "Надбавка, руб.");
+                decimal sickVac = ReadMoneyColumn(row, "Б/О, руб.");
+                decimal penalty = ReadMoneyColumn(row, "Удержание, руб.");
+                decimal deduction = ReadMoneyColumn(row, "Вычет, руб.");
+                decimal tax = ReadMoneyColumn(row, "НДФЛ, руб.");
+                decimal fszen = ReadMoneyColumn(row, "ФСЗН, руб.");
+                decimal union = ReadMoneyColumn(row, "Профс., руб.");
+                decimal net = ReadMoneyColumn(row, "К выплате, руб.");
+
+                sumBase += baseSalary;
+                sumBonus += bonus;
+                sumSickVac += sickVac;
+                sumPenalty += penalty;
+                sumDed += deduction;
+                sumTax += tax;
+                sumFszen += fszen;
+                sumUnion += union;
+                sumNet += net;
+
+                int empId = row.Table.Columns.Contains("EmployeeID") && row["EmployeeID"] != DBNull.Value
+                    ? Convert.ToInt32(row["EmployeeID"])
+                    : 0;
+                string dept;
+                if (!departments.TryGetValue(empId, out dept) || dept.Length == 0) dept = noDept;
+
+                decimal[] sums;
+                if (!byDept.TryGetValue(dept, out sums))
+                {
+                    // начислено, к выплате, сотрудников
+                    sums = new decimal[3];
+                    byDept[dept] = sums;
+                }
+                sums[0] += baseSalary + bonus + sickVac;
+                sums[1] += net;
+                sums[2] += 1m;
+            }
+
+            // График 1: фонд по кафедрам за выбранный месяц
+            if (data.DepartmentPayroll.Columns.Contains("Кафедра"))
+            {
+                foreach (var pair in byDept)
+                {
+                    data.DepartmentPayroll.Rows.Add(
+                        EmployeeService.FormatDepartmentName(pair.Key),
+                        pair.Value[0], pair.Value[1], (int)pair.Value[2]);
+                }
+            }
+
+            // График 2: структура фонда
+            data.PaidEmployeesCount = live.Rows.Count;
+            data.TotalBaseSalary = sumBase;
+            data.TotalBonus = sumBonus;
+            data.TotalSickVacationPay = sumSickVac;
+            data.TotalPenalty = sumPenalty;
+            data.TotalTaxDeduction = sumDed;
+            data.TotalTax = sumTax;
+            data.TotalFszen = sumFszen;
+            data.TotalUnion = sumUnion;
+            data.TotalNetSalary = sumNet;
+
+            // График 3: годовая динамика. Месяц мог остаться в выборке из базы —
+            // сначала убираем его старые строки, иначе сумма удвоится.
+            if (data.MonthlyTrend.Columns.Contains("Начислено"))
+            {
+                RemoveMonthRows(data.MonthlyTrend, month);
+                data.MonthlyTrend.Rows.Add(month, sumBase + sumBonus + sumSickVac, sumNet);
+            }
+
+            if (data.MonthlyTrendByDepartment.Columns.Contains("Кафедра"))
+            {
+                RemoveMonthRows(data.MonthlyTrendByDepartment, month);
+                foreach (var pair in byDept)
+                {
+                    data.MonthlyTrendByDepartment.Rows.Add(month,
+                        EmployeeService.FormatDepartmentName(pair.Key),
+                        pair.Value[0], pair.Value[1]);
+                }
+            }
+        }
+
         // Расширенная аналитика для 4 графиков и итоговой панели
         public AnalyticsData GetFullAnalytics(int month, int year = DefaultYear)
         {
@@ -839,6 +996,28 @@ namespace PayrollServer.Logic
                     {
                         adapter.Fill(data.MonthlyTrendByDepartment);
                     }
+                }
+
+                // 3б. Текущий месяц в базу не сохраняется (он ещё не закончился),
+                //     поэтому в годовой динамике на его месте стоял бы ноль —
+                //     хотя в разделе «Расчёт зарплаты» суммы уже есть. Досчитываем
+                //     его вживую по той же логике, что и расчёт, и подмешиваем в
+                //     выборку под теми же именами колонок.
+                //
+                // Выбранный месяц показывается по расчёту, а не по базе, если
+                // в базе его нет (его не сохраняли) или он ещё не закончился:
+                // незаконченный месяц не может считаться фактом, а сохранённые
+                // в нём суммы — устаревшие (так было с декабрём: в базе лежал
+                // полный оклад, а расчёт уже показывал долю за прошедшие дни).
+                bool monthInProgress = TimesheetService.IsPeriodInProgress(year, month);
+                if (monthInProgress || !HasSavedPayroll(conn, month, year))
+                {
+                    // Таблица по кафедрам хранит только выбранный месяц, поэтому
+                    // её чистим целиком: старые суммы за этот же месяц не должны
+                    // сложиться с расчётом вживую.
+                    data.DepartmentPayroll.Rows.Clear();
+                    RemoveMonthFromAnalytics(data, month);
+                    FillLiveMonth(conn, data, month, year);
                 }
 
                 if (data.MonthlyTrendByDepartment.Columns.Contains("Кафедра"))
