@@ -338,6 +338,18 @@ namespace PayrollServer.Logic
                 {
                     try
                     {
+                        // Табель за период заменяется целиком: сотрудников, которых
+                        // нет в новом файле, нельзя оставлять со строками прошлого
+                        // импорта — иначе в расчёте снова появятся старые ФИО.
+                        // Удаление внутри транзакции: при ошибке старый табель цел.
+                        using (var delCmd = new SqlCommand(
+                            "DELETE FROM Timesheets WHERE [Month] = @m AND [Year] = @y", conn, tx))
+                        {
+                            delCmd.Parameters.AddWithValue("@m", month);
+                            delCmd.Parameters.AddWithValue("@y", year);
+                            delCmd.ExecuteNonQuery();
+                        }
+
                         foreach (TimesheetEntry entry in entries)
                         {
                             EmployeeLookup matched = FindMatchingEmployee(entry, employees, matchedEmployeeIds);
@@ -420,6 +432,23 @@ namespace PayrollServer.Logic
             result.Message = sb.ToString();
 
             return result;
+        }
+
+        // Заводился ли табель за период. Используется, чтобы не подменять
+        // расчёт прошлого месяца нормой дней, когда табеля просто нет.
+        public bool HasTimesheets(int month, int year)
+        {
+            using (var conn = DbConnection.GetInstance().GetConnection())
+            {
+                conn.Open();
+                using (var cmd = new SqlCommand(
+                    "SELECT COUNT(*) FROM Timesheets WHERE [Month] = @m AND [Year] = @y", conn))
+                {
+                    cmd.Parameters.AddWithValue("@m", month);
+                    cmd.Parameters.AddWithValue("@y", year);
+                    return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                }
+            }
         }
 
         public int ClearTimesheets(int month, int year)

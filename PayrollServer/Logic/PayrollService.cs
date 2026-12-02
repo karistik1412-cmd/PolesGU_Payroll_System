@@ -17,6 +17,10 @@ namespace PayrollServer.Logic
         private readonly IPayrollStrategy _hourlyStrategy = new HourlyPayrollStrategy();
         private readonly IPayrollStrategy _dailyStrategy = new DailyPayrollStrategy();
 
+        // Табель нужен расчёту, чтобы отличить «табеля нет» от «табель есть»:
+        // в первом случае оклад считается по норме дней и об этом сообщается.
+        private readonly TimesheetService _timesheetService = new TimesheetService();
+
         // Агрегированный расчёт по одному сотруднику (суммирует основное место + внутреннее совместительство)
         private class CombinedEmployeePayroll
         {
@@ -38,6 +42,10 @@ namespace PayrollServer.Logic
 
             // Удержание за месяц (штраф, недостача) — «антинадбавка»
             public decimal TotalPenalty { get; set; }
+
+            // В табеле за месяц у сотрудника есть своя строка. Если нет —
+            // дни взяты по норме, и это надо помечать в расчёте.
+            public bool HasOwnTimesheetRow { get; set; }
             public decimal PlannedMonthlyBase { get; set; }
             public decimal PlannedMonthlyBonus { get; set; }
             public int BenefitCategory { get; set; }
@@ -113,20 +121,24 @@ namespace PayrollServer.Logic
             if (month < 1 || month > 12)
                 throw new ArgumentException("Указан некорректный месяц.");
 
-            // Запрет расчёта за ещё не наступивший будущий месяц
-            DateTime today = DateTime.Today;
-            DateTime periodStart = new DateTime(year, month, 1);
-            if (periodStart > new DateTime(today.Year, today.Month, 1))
-            {
-                throw new InvalidOperationException(
-                    $"Расчётный период ({month:00}.{year}) ещё не наступил (текущая дата: {today:dd.MM.yyyy}).");
-            }
-
             int defaultNormDays = TimesheetService.GetWorkingDaysInMonth(year, month);
             int firstHalfWorkDays = TimesheetService.GetFirstHalfWorkingDays(year, month);
 
+            // Табеля за период может не быть вовсе (например, месяц ещё не закрыт).
+            // Тогда оклад считается по норме дней, и об этом нужно сказать прямо:
+            // иначе норма выглядит как реально отработанное время.
+            bool periodHasTimesheet = _timesheetService.HasTimesheets(month, year);
+
+            // Текущая дата нужна для стажа: полные годы считаются на день расчёта
+            DateTime today = DateTime.Today;
+
             var groupedMap = new Dictionary<string, CombinedEmployeePayroll>(StringComparer.OrdinalIgnoreCase);
             var orderedList = new List<CombinedEmployeePayroll>();
+
+            // Сотрудники, у которых в табеле за этот месяц есть своя строка.
+            // Табель может быть неполным: в него попадают не все люди, и тогда
+            // для остальных норму дней выдавать за отработанное время нельзя.
+            var timesheetEmployeeIds = LoadTimesheetEmployeeIds(month, year);
 
             using (var conn = DbConnection.GetInstance().GetConnection())
             {
@@ -314,6 +326,12 @@ namespace PayrollServer.Logic
                                 }
                             }
 
+                            // Своя строка в табеле: если её нет, дни взяты по норме
+                            // Признак общий на человека: если хотя бы у одной его
+                            // ставки есть строка в табеле, дни не «по норме»
+                            if (hasTimesheet && timesheetEmployeeIds.Contains(empId))
+                                combined.HasOwnTimesheetRow = true;
+
                             combined.TotalRate += rate;
                             combined.TotalFactHours += factHours;
                             combined.TotalNormHours += normHours;
@@ -339,11 +357,35 @@ namespace PayrollServer.Logic
             // Режим 1: Расчёт 1-й половины месяца (аванс в середине месяца — 50% плановой чистой выплаты)
             if (halfMode == 1)
             {
-                return BuildAdvanceTable(orderedList, firstHalfWorkDays);
+                return BuildAdvanceTable(orderedList, firstHalfWorkDays, periodHasTimesheet);
             }
 
             // Режим 2: Полный расчёт за месяц с разделением выплаты на 1-ю половину (аванс) и 2-ю половину (доплата)
-            return BuildFullPayrollTable(orderedList);
+            return BuildFullPayrollTable(orderedList, periodHasTimesheet);
+        }
+
+        // Кто из сотрудников реально есть в табеле за месяц
+        private static HashSet<int> LoadTimesheetEmployeeIds(int month, int year)
+        {
+            HashSet<int> ids = new HashSet<int>();
+
+            using (var conn = DbConnection.GetInstance().GetConnection())
+            {
+                conn.Open();
+                using (var cmd = new SqlCommand(
+                    "SELECT DISTINCT EmployeeID FROM Timesheets WHERE [Month] = @m AND [Year] = @y", conn))
+                {
+                    cmd.Parameters.AddWithValue("@m", month);
+                    cmd.Parameters.AddWithValue("@y", year);
+                    using (var reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                            ids.Add(Convert.ToInt32(reader["EmployeeID"]));
+                    }
+                }
+            }
+
+            return ids;
         }
 
         private static decimal CalculatePlannedAdvance(CombinedEmployeePayroll emp)
@@ -358,7 +400,8 @@ namespace PayrollServer.Logic
             return Math.Round(plannedNet * 0.50m, 2, MidpointRounding.AwayFromZero);
         }
 
-        private static DataTable BuildAdvanceTable(List<CombinedEmployeePayroll> list, int firstHalfWorkDays)
+        private static DataTable BuildAdvanceTable(List<CombinedEmployeePayroll> list, int firstHalfWorkDays,
+                                                   bool periodHasTimesheet)
         {
             DataTable dt = new DataTable();
             dt.Columns.Add("EmployeeID", typeof(int));
@@ -370,6 +413,8 @@ namespace PayrollServer.Logic
             dt.Columns.Add("Надбавка (50%), руб.", typeof(decimal));
             dt.Columns.Add("Аванс (1-я пол.), руб.", typeof(decimal));
             dt.Columns.Add("Этап выплаты", typeof(string));
+            dt.Columns.Add("Табель за месяц", typeof(bool));
+            dt.Columns.Add("Нет строки в табеле", typeof(bool));
 
             foreach (CombinedEmployeePayroll emp in list)
             {
@@ -386,13 +431,16 @@ namespace PayrollServer.Logic
                     halfBase,
                     halfBonus,
                     advancePayout,
-                    "Середина месяца (аванс)");
+                    "Середина месяца (аванс)",
+                    periodHasTimesheet,
+                    !emp.HasOwnTimesheetRow);
             }
 
             return dt;
         }
 
-        private static DataTable BuildFullPayrollTable(List<CombinedEmployeePayroll> list)
+        private static DataTable BuildFullPayrollTable(List<CombinedEmployeePayroll> list,
+                                                       bool periodHasTimesheet)
         {
             DataTable dt = new DataTable();
             dt.Columns.Add("EmployeeID", typeof(int));
@@ -412,6 +460,8 @@ namespace PayrollServer.Logic
             dt.Columns.Add("1-я пол., руб.", typeof(decimal));
             dt.Columns.Add("2-я пол., руб.", typeof(decimal));
             dt.Columns.Add("К выплате, руб.", typeof(decimal));
+            dt.Columns.Add("Табель за месяц", typeof(bool));
+            dt.Columns.Add("Нет строки в табеле", typeof(bool));
 
             foreach (CombinedEmployeePayroll emp in list)
             {
@@ -469,7 +519,9 @@ namespace PayrollServer.Logic
                     unionAmount,
                     firstHalfPay,
                     secondHalfPay,
-                    netSalary);
+                    netSalary,
+                    periodHasTimesheet,
+                    !emp.HasOwnTimesheetRow);
             }
 
             return dt;

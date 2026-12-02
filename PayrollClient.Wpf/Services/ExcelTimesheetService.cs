@@ -122,8 +122,28 @@ namespace PayrollClient.Services
         // Чтение Excel-файла табеля (поддерживает полный табель 1..31, сводный табель и Карточку ИП преподавателя)
         public static ExcelParseResult ParseTimesheetFile(string filePath, int targetMonth, int targetYear)
         {
+            List<ExcelParseResult> sheets = ParseTimesheetSheets(filePath, targetMonth, targetYear);
+
+            if (sheets.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    "Не удалось распознать структуру табеля в выбранном Excel-файле.\n" +
+                    "Убедитесь, что в таблице есть столбец «ФИО» и столбцы дней (1..31) либо «Отработано дней» / «Отработано часов».");
+            }
+
+            return sheets[0];
+        }
+
+        // Все листы файла, которые удалось разобрать как табель.
+        // Нужно, чтобы не молча брать первый попавшийся лист: в книге могут
+        // остаться копии прошлых месяцев со старым списком сотрудников.
+        // Порядок: лист выбранного месяца, затем листы с большим числом людей.
+        public static List<ExcelParseResult> ParseTimesheetSheets(string filePath, int targetMonth, int targetYear)
+        {
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
                 throw new FileNotFoundException("Файл табеля не найден.", filePath);
+
+            List<ExcelParseResult> sheets = new List<ExcelParseResult>();
 
             // FileShare.ReadWrite позволяет импортировать файл даже если он открыт в Excel
             using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -133,29 +153,48 @@ namespace PayrollClient.Services
                 IXLWorksheet cardSheet;
                 if (workbook.TryGetWorksheet("Карточка", out cardSheet))
                 {
-                    return ParseIndividualPlanCard(workbook, cardSheet, filePath, targetMonth, targetYear);
+                    sheets.Add(ParseIndividualPlanCard(workbook, cardSheet, filePath, targetMonth, targetYear));
+                    return sheets;
                 }
 
-                // 2. Ищем лист табеля: сначала по названию выбранного месяца, иначе первый подходящий лист
-                IXLWorksheet selectedSheet = FindSheetForMonth(workbook, targetMonth);
-                if (selectedSheet != null)
-                {
-                    ExcelParseResult monthResult = TryParseTimesheetWorksheet(selectedSheet);
-                    if (monthResult != null && monthResult.Entries.Count > 0)
-                        return monthResult;
-                }
-
+                // 2. Разбираем каждый лист книги и запоминаем все удачные
                 foreach (IXLWorksheet ws in workbook.Worksheets)
                 {
                     ExcelParseResult parsed = TryParseTimesheetWorksheet(ws);
                     if (parsed != null && parsed.Entries.Count > 0)
-                        return parsed;
+                        sheets.Add(parsed);
                 }
-
-                throw new InvalidOperationException(
-                    "Не удалось распознать структуру табеля в выбранном Excel-файле.\n" +
-                    "Убедитесь, что в таблице есть столбец «ФИО» и столбцы дней (1..31) либо «Отработано дней» / «Отработано часов».");
             }
+
+            string monthRoot = (targetMonth >= 1 && targetMonth <= 12) ? MonthRoots[targetMonth - 1] : null;
+
+            // Лист нужного месяца — всегда первым: он и раньше подхватывался
+            // автоматически. Остальные сортируем по числу сотрудников, чтобы
+            // первой в списке стояла самая полная версия табеля.
+            sheets.Sort((a, b) =>
+            {
+                bool aMonth = monthRoot != null && SheetMatchesMonth(a, monthRoot, targetMonth);
+                bool bMonth = monthRoot != null && SheetMatchesMonth(b, monthRoot, targetMonth);
+                if (aMonth != bMonth) return aMonth ? -1 : 1;
+
+                bool aSameYear = !a.DetectedYear.HasValue || a.DetectedYear.Value == targetYear;
+                bool bSameYear = !b.DetectedYear.HasValue || b.DetectedYear.Value == targetYear;
+                if (aSameYear != bSameYear) return aSameYear ? -1 : 1;
+
+                return b.Entries.Count.CompareTo(a.Entries.Count);
+            });
+
+            return sheets;
+        }
+
+        // Лист подписан нужным месяцем — в названии листа или в его шапке
+        private static bool SheetMatchesMonth(ExcelParseResult sheet, string monthRoot, int month)
+        {
+            if (sheet.DetectedMonth.HasValue && sheet.DetectedMonth.Value == month) return true;
+
+            string name = (sheet.SheetName ?? string.Empty).Trim().ToLowerInvariant();
+            if (name.Contains(monthRoot)) return true;
+            return month == 5 && (name.Contains("май") || name.Contains("мая"));
         }
 
         private static IXLWorksheet FindSheetForMonth(IXLWorkbook workbook, int month)
