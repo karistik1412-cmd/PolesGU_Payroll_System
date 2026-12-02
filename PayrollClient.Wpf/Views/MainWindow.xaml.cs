@@ -1755,8 +1755,13 @@ namespace PayrollClient.Views
                 // это стоит сказать прямо, иначе они выглядят как итог за месяц.
                 // Сохранять такой месяц по-прежнему нельзя, но график теперь его
                 // показывает — раньше на месте текущего месяца стоял ноль.
+                // Плашка нужна и для месяца, который ещё не начался: в нём
+                // начислений нет, и без пояснения пустой график выглядит поломкой.
                 bool monthInProgress = PeriodCalendar.IsPeriodInProgress(year, month);
-                if (monthInProgress && hasPayroll)
+                bool monthInFuture = PeriodCalendar.IsPeriodInFuture(year, month);
+                if (monthInFuture)
+                    ShowChartHint(Localization.T("chart.monthInFuture"));
+                else if (monthInProgress && hasPayroll)
                     ShowChartHint(Localization.T("chart.monthInProgress"));
                 else if (!hasPayroll && hours.Count > 0)
                     ShowChartHint(Localization.T("chart.emptyHoursData"));
