@@ -216,38 +216,35 @@ namespace PayrollServer.Logic
                                 ? Convert.ToInt32(reader["NormDays"])
                                 : defaultNormDays;
 
-                            // Незавершённый период считается только за прошедшие дни:
-                            // за оставшиеся дни месяца зарплата ещё не заработана.
-                            // Для завершённых месяцев это ничего не меняет.
-                            int normDays = periodInProgress
-                                ? Math.Min(monthNormDays, elapsedNormDays)
-                                : monthNormDays;
+                            // Знаменатель — норма ВСЕГО месяца: оклад делится на
+                            // рабочие дни месяца, а не на прошедшие. Иначе за два
+                            // прошедших дня «2 / 2» давало бы полный оклад.
+                            int normDays = monthNormDays;
 
                             int factDays = (hasTimesheet && reader["FactDays"] != DBNull.Value)
                                 ? Convert.ToInt32(reader["FactDays"])
                                 : normDays;
 
-                            // В табеле могли отметить больше дней, чем прошло: будущие
-                            // дни в расчёт не берём — их ещё не отработали.
-                            if (periodInProgress && factDays > elapsedNormDays) factDays = elapsedNormDays;
+                            // Пока месяц не закончился, в числитель идут только
+                            // прошедшие дни: отмеченные заранее дни месяца ещё не
+                            // отработаны. Каждый новый рабочий день увеличивает сумму.
+                            if (periodInProgress && factDays > elapsedNormDays)
+                                factDays = elapsedNormDays;
 
                             bool hasExplicitHours = hasTimesheet && reader["HoursWorked"] != DBNull.Value;
 
-                            decimal normHours = (hasTimesheet && reader["NormHours"] != DBNull.Value && Convert.ToDecimal(reader["NormHours"]) > 0m)
-                                ? TimesheetService.CalculateNormHours(monthNormDays, category, rate)
-                                : TimesheetService.CalculateNormHours(normDays, category, rate);
+                            decimal normHours = TimesheetService.CalculateNormHours(normDays, category, rate);
 
                             decimal factHours = hasExplicitHours
                                 ? Convert.ToDecimal(reader["HoursWorked"])
                                 : TimesheetService.CalculateNormHours(factDays, category, rate);
 
-                            // Часы из табеля относятся ко всему месяцу. Пока месяц не
-                            // закончился, берём только ту часть, что приходится на
-                            // прошедшие дни: остальные часы ещё не отработаны.
-                            if (periodInProgress && monthNormDays > 0 && normDays < monthNormDays)
+                            // Часы в табеле могут быть отмечены за весь месяц: тогда
+                            // берём долю, приходящуюся на прошедшие дни. Если часов
+                            // меньше — оставляем как есть, это факт.
+                            if (periodInProgress && monthNormDays > 0 && factHours > normHours * factDays / Math.Max(1, monthNormDays))
                             {
-                                decimal part = (decimal)normDays / monthNormDays;
-                                factHours = Math.Round(factHours * part, 2, MidpointRounding.AwayFromZero);
+                                factHours = Math.Round(normHours * factDays / monthNormDays, 2, MidpointRounding.AwayFromZero);
                             }
 
                             int sickDays = hasTimesheet ? Math.Max(0, Convert.ToInt32(reader["SickDays"])) : 0;
@@ -294,7 +291,10 @@ namespace PayrollServer.Logic
                             decimal firstHalfHours = TimesheetService.CalculateNormHours(firstHalfWorkDays, category, rate);
 
                             // Оклад и надбавка за фактически отработанное время (Strategy)
-                            IPayrollStrategy strategy = (hasExplicitHours && normHours > 0m)
+                            // Пока месяц не закончился, оклад считается по дням:
+                            // часы в табеле относятся ко всему месяцу и дали бы
+                            // долю, не связанную с прошедшими днями.
+                            IPayrollStrategy strategy = (hasExplicitHours && normHours > 0m && !periodInProgress)
                                 ? _hourlyStrategy
                                 : _dailyStrategy;
 
@@ -383,11 +383,13 @@ namespace PayrollServer.Logic
 
             if (halfMode == 1)
             {
-                return BuildAdvanceTable(orderedList, firstHalfWorkDays, periodHasTimesheet, periodPartial);
+                return BuildAdvanceTable(orderedList, firstHalfWorkDays, periodHasTimesheet,
+                    periodPartial, elapsedNormDays, workingDaysInMonth);
             }
 
             // Режим 2: Полный расчёт за месяц с разделением выплаты на 1-ю половину (аванс) и 2-ю половину (доплата)
-            return BuildFullPayrollTable(orderedList, periodHasTimesheet, periodPartial);
+            return BuildFullPayrollTable(orderedList, periodHasTimesheet, periodPartial,
+                elapsedNormDays, workingDaysInMonth);
         }
 
         private static decimal CalculatePlannedAdvance(CombinedEmployeePayroll emp)
@@ -403,7 +405,8 @@ namespace PayrollServer.Logic
         }
 
         private static DataTable BuildAdvanceTable(List<CombinedEmployeePayroll> list, int firstHalfWorkDays,
-                                                   bool periodHasTimesheet, bool periodPartial)
+                                                   bool periodHasTimesheet, bool periodPartial,
+                                                   int elapsedDays, int monthNormDays)
         {
             DataTable dt = new DataTable();
             dt.Columns.Add("EmployeeID", typeof(int));
@@ -417,6 +420,8 @@ namespace PayrollServer.Logic
             dt.Columns.Add("Этап выплаты", typeof(string));
             dt.Columns.Add("Табель за месяц", typeof(bool));
             dt.Columns.Add("Период не закончен", typeof(bool));
+            dt.Columns.Add("Учтено дней", typeof(int));
+            dt.Columns.Add("Норма месяца, дн.", typeof(int));
 
             foreach (CombinedEmployeePayroll emp in list)
             {
@@ -435,14 +440,17 @@ namespace PayrollServer.Logic
                     advancePayout,
                     "Середина месяца (аванс)",
                     periodHasTimesheet,
-                    periodPartial);
+                    periodPartial,
+                    elapsedDays,
+                    monthNormDays);
             }
 
             return dt;
         }
 
         private static DataTable BuildFullPayrollTable(List<CombinedEmployeePayroll> list,
-                                                       bool periodHasTimesheet, bool periodPartial)
+                                                       bool periodHasTimesheet, bool periodPartial,
+                                                       int elapsedDays, int monthNormDays)
         {
             DataTable dt = new DataTable();
             dt.Columns.Add("EmployeeID", typeof(int));
@@ -464,6 +472,8 @@ namespace PayrollServer.Logic
             dt.Columns.Add("К выплате, руб.", typeof(decimal));
             dt.Columns.Add("Табель за месяц", typeof(bool));
             dt.Columns.Add("Период не закончен", typeof(bool));
+            dt.Columns.Add("Учтено дней", typeof(int));
+            dt.Columns.Add("Норма месяца, дн.", typeof(int));
 
             foreach (CombinedEmployeePayroll emp in list)
             {
@@ -523,7 +533,9 @@ namespace PayrollServer.Logic
                     secondHalfPay,
                     netSalary,
                     periodHasTimesheet,
-                    periodPartial);
+                    periodPartial,
+                    elapsedDays,
+                    monthNormDays);
             }
 
             return dt;

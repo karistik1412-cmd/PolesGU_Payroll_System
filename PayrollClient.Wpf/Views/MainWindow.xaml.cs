@@ -3189,9 +3189,8 @@ namespace PayrollClient.Views
                         FullName = Convert.ToString(GetCell(row, "ФИО")),
                         Rate = ParseNumber(GetCell(row, "Rate")),
                         DaysWorked = (int)ParseNumber(GetCell(row, "Отработано, дн.")),
-                        // Норма в базе — за весь месяц. Для незаконченного месяца на
-                        // экране она показана за прошедшие дни; если отправить это
-                        // значение, в базе осталась бы укороченная норма.
+                        // Норма в базе — за весь месяц: экран показывает её же,
+                        // поэтому отправляем как есть, но не меньше нормы месяца
                         NormDays = Math.Max((int)ParseNumber(GetCell(row, "Норма, дн.")),
                             PeriodCalendar.GetWorkingDaysInMonth(_selectedYear, _selectedMonth)),
                         HoursWorked = ParseNumber(GetCell(row, "Отработано, ч.")),
@@ -3426,7 +3425,22 @@ namespace PayrollClient.Views
             // они посчитаны только за прошедшие дни и не являются итоговыми
             if (sectionIncomplete)
             {
-                if (text != null) text.Text = Localization.T("payroll.periodPartialNotice");
+                // Показываем, сколько дней уже вошло в сумму: по этому видно,
+                // что расчёт растёт с каждым отработанным днём
+                int shownDays = 0, monthDays = 0;
+                if (_payrollResult.Columns.Contains("Учтено дней") && _payrollResult.Rows[0]["Учтено дней"] != DBNull.Value)
+                    shownDays = Convert.ToInt32(_payrollResult.Rows[0]["Учтено дней"]);
+                if (_payrollResult.Columns.Contains("Норма месяца, дн.") && _payrollResult.Rows[0]["Норма месяца, дн."] != DBNull.Value)
+                    monthDays = Convert.ToInt32(_payrollResult.Rows[0]["Норма месяца, дн."]);
+
+                string notice = Localization.T("payroll.periodPartialNotice");
+                if (shownDays > 0 && monthDays > 0)
+                {
+                    notice = Localization.T("payroll.periodPartialDays", shownDays, monthDays) +
+                             " " + notice;
+                }
+
+                if (text != null) text.Text = notice;
                 _payrollNotice.Visibility = Visibility.Visible;
                 return;
             }
@@ -3544,33 +3558,47 @@ namespace PayrollClient.Views
                 HorizontalAlignment = HorizontalAlignment.Center
             };
 
+            // Два этапа считаются по-разному, и подпись это показывает:
+            // 1-я половина — аванс по плановому окладу, месяц — итог по факту.
             if (_payrollHalf == 1)
             {
                 AddFormulaPart(formula, Localization.T("payroll.partAdvance"), null, "payroll.detailAdvance");
-                AddFormulaSign(formula, " = 50% от (");
-                AddFormulaPart(formula, Localization.T("payroll.partNet"), null, "payroll.detailNet");
+                AddFormulaSign(formula, " = 50% × (");
+                AddFormulaPart(formula, Localization.T("payroll.partSalary"), null, "payroll.detailBaseSalary");
+                AddFormulaSign(formula, " + ");
+                AddFormulaPart(formula, Localization.T("payroll.partBonus"), null, "payroll.detailBonus");
+                AddFormulaSign(formula, " − ");
+                AddFormulaPart(formula, Localization.T("payroll.partTax"), null, "payroll.detailTax");
+                AddFormulaSign(formula, " − ");
+                AddFormulaPart(formula, Localization.T("payroll.partFszen"), null, "payroll.detailFszen");
+                AddFormulaSign(formula, " − ");
+                AddFormulaPart(formula, Localization.T("payroll.partUnion"), null, "payroll.detailUnion");
                 AddFormulaSign(formula, ")");
             }
             else
             {
                 AddFormulaPart(formula, Localization.T("payroll.partNet"), null, "payroll.detailNet");
                 AddFormulaSign(formula, " = (");
-                AddFormulaPart(formula, Localization.T("payroll.partSalary"), null, "payroll.formulaBase");
+                AddFormulaPart(formula, Localization.T("payroll.partSalary"), null, "payroll.detailBaseSalary");
                 AddFormulaSign(formula, " + ");
-                AddFormulaPart(formula, Localization.T("payroll.partBonus"), null, "payroll.formulaBonus");
+                AddFormulaPart(formula, Localization.T("payroll.partBonus"), null, "payroll.detailBonus");
                 AddFormulaSign(formula, " + ");
-                AddFormulaPart(formula, Localization.T("payroll.partSick"), null, "payroll.formulaSick");
+                AddFormulaPart(formula, Localization.T("payroll.partSick"), null, "payroll.detailSick");
                 AddFormulaSign(formula, ") − ");
-                AddFormulaPart(formula, Localization.T("payroll.partTax"), null, "payroll.formulaTax");
+                AddFormulaPart(formula, Localization.T("payroll.partTax"), null, "payroll.detailTax");
                 AddFormulaSign(formula, " − ");
-                AddFormulaPart(formula, Localization.T("payroll.partFszen"), null, "payroll.formulaFszen");
+                AddFormulaPart(formula, Localization.T("payroll.partFszen"), null, "payroll.detailFszen");
                 AddFormulaSign(formula, " − ");
-                AddFormulaPart(formula, Localization.T("payroll.partUnion"), null, "payroll.formulaUnion");
+                AddFormulaPart(formula, Localization.T("payroll.partUnion"), null, "payroll.detailUnion");
+                AddFormulaSign(formula, " − ");
+                AddFormulaPart(formula, Localization.T("payroll.partDeduction"), null, "payroll.detailDeduction");
             }
 
             body.Children.Add(new TextBlock
             {
-                Text = Localization.T("payroll.formulaCaption"),
+                Text = Localization.T(_payrollHalf == 1
+                        ? "payroll.formulaCaptionAdvance"
+                        : "payroll.formulaCaptionMonth"),
                 Style = (Style)Application.Current.Resources["FieldLabel"],
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 2)
