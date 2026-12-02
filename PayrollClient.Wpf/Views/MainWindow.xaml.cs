@@ -1748,7 +1748,7 @@ namespace PayrollClient.Views
                 // Месяц ещё не закончился: графики фонда показывают только
                 // прошедшую часть, и это стоит сказать прямо — иначе суммы
                 // выглядят как итог за весь месяц
-                bool monthInProgress = TimesheetService.IsPeriodInProgress(year, month);
+                bool monthInProgress = PeriodCalendar.IsPeriodInProgress(year, month);
                 if (monthInProgress && hasSavedPayroll)
                     ShowChartHint(Localization.T("chart.monthInProgress"));
                 else if (!hasSavedPayroll && hours.Count > 0)
@@ -2875,10 +2875,11 @@ namespace PayrollClient.Views
             int employeeId = (int)ParseNumber(idRaw);
 
             // Сумма берётся из редактора ячейки: в строке таблицы она появится
-            // только после того, как правка будет зафиксирована
-            decimal penalty;
+            // только после того, как правка будет зафиксирована. Если редактора
+            // нет или текст не разобрался — остаётся значение из строки.
+            decimal penalty = 0m;
             TextBox editor = e.EditingElement as TextBox;
-            if (editor != null && !TryParseMoney(editor.Text, out penalty))
+            if (editor == null || !TryParseMoney(editor.Text, out penalty))
                 penalty = ParseNumber(GetCell(row, "Удержание, руб."));
 
             // Значение в таблицу — сразу, чтобы экран и база совпадали
@@ -3025,7 +3026,7 @@ namespace PayrollClient.Views
                     : string.Empty) +
                 // Удержание сохраняется сразу после правки; напоминание о
                 // незаконченном месяце относится ко дням и часам
-                (TimesheetService.IsPeriodInProgress(_selectedYear, _selectedMonth)
+                (PeriodCalendar.IsPeriodInProgress(_selectedYear, _selectedMonth)
                     ? "  •  " + Localization.T("ts.periodInProgress")
                     : string.Empty);
         }
@@ -3192,7 +3193,7 @@ namespace PayrollClient.Views
                         // экране она показана за прошедшие дни; если отправить это
                         // значение, в базе осталась бы укороченная норма.
                         NormDays = Math.Max((int)ParseNumber(GetCell(row, "Норма, дн.")),
-                            TimesheetService.GetWorkingDaysInMonth(_selectedYear, _selectedMonth)),
+                            PeriodCalendar.GetWorkingDaysInMonth(_selectedYear, _selectedMonth)),
                         HoursWorked = ParseNumber(GetCell(row, "Отработано, ч.")),
                         NormHours = ParseNumber(GetCell(row, "Норма, ч.")),
                         HasHours = true,

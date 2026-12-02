@@ -23,98 +23,37 @@ namespace PayrollServer.Logic
             public bool IsPartTime { get; set; }
         }
 
-        // Расчёт количества рабочих дней (пн-пт) в указанном месяце
+        // Рабочие дни, половины месяца и «сколько дней периода прошло» —
+        // чистый календарь в PeriodCalendar.cs. Проброс оставлен, чтобы
+        // существующий код сервера читался как раньше.
         public static int GetWorkingDaysInMonth(int year, int month)
         {
-            if (year < 2000 || year > 2100) year = 2026;
-            if (month < 1 || month > 12) month = 1;
-
-            int daysInMonth = DateTime.DaysInMonth(year, month);
-            int workDays = 0;
-
-            for (int day = 1; day <= daysInMonth; day++)
-            {
-                DayOfWeek dow = new DateTime(year, month, day).DayOfWeek;
-                if (dow != DayOfWeek.Saturday && dow != DayOfWeek.Sunday)
-                {
-                    workDays++;
-                }
-            }
-
-            return workDays;
+            return PeriodCalendar.GetWorkingDaysInMonth(year, month);
         }
 
-        // Рабочие дни первой половины месяца (1–15 число)
         public static int GetFirstHalfWorkingDays(int year, int month)
         {
-            if (year < 2000 || year > 2100) year = 2026;
-            if (month < 1 || month > 12) month = 1;
-
-            int limit = Math.Min(15, DateTime.DaysInMonth(year, month));
-            int workDays = 0;
-
-            for (int day = 1; day <= limit; day++)
-            {
-                DayOfWeek dow = new DateTime(year, month, day).DayOfWeek;
-                if (dow != DayOfWeek.Saturday && dow != DayOfWeek.Sunday)
-                {
-                    workDays++;
-                }
-            }
-
-            return workDays;
+            return PeriodCalendar.GetFirstHalfWorkingDays(year, month);
         }
 
-        // Период начался, но ещё не закончился: месяц текущий и сегодня не
-        // последний день месяца. Будущий месяц тоже «не закончен» — прошло 0 дней.
         public static bool IsPeriodInProgress(int year, int month)
         {
-            DateTime today = DateTime.Today;
-            DateTime firstDay = new DateTime(year, month, 1);
-            DateTime lastDay = firstDay.AddMonths(1).AddDays(-1);
-            return today >= firstDay && today < lastDay;
+            return PeriodCalendar.IsPeriodInProgress(year, month);
         }
 
-        // Период ещё не начался (например, декабрь при сегодняшнем 2 ноября)
         public static bool IsPeriodInFuture(int year, int month)
         {
-            return DateTime.Today < new DateTime(year, month, 1);
+            return PeriodCalendar.IsPeriodInFuture(year, month);
         }
 
-        // Сколько рабочих дней периода уже прошло на сегодняшнюю дату:
-        // сегодняшний день считается, будущие — нет. Для будущего периода — 0.
         public static int GetElapsedWorkingDays(int year, int month, DateTime today)
         {
-            if (year < 2000 || year > 2100) year = 2026;
-            if (month < 1 || month > 12) month = 1;
-
-            DateTime firstDay = new DateTime(year, month, 1);
-            DateTime periodEnd = firstDay.AddMonths(1).AddDays(-1);
-
-            // Период ещё не начался — пройдено ноль дней
-            if (today < firstDay) return 0;
-
-            // Период уже закончился — пройдены все дни месяца
-            DateTime limit = today > periodEnd ? periodEnd : today;
-
-            int workDays = 0;
-            for (DateTime day = firstDay; day <= limit; day = day.AddDays(1))
-            {
-                if (day.DayOfWeek != DayOfWeek.Saturday && day.DayOfWeek != DayOfWeek.Sunday)
-                    workDays++;
-            }
-            return workDays;
+            return PeriodCalendar.GetElapsedWorkingDays(year, month, today);
         }
 
-        // Сколько дней периода уже прошло вообще (календарных), включая сегодняшний
         public static int GetElapsedCalendarDays(int year, int month, DateTime today)
         {
-            DateTime firstDay = new DateTime(year, month, 1);
-            DateTime periodEnd = firstDay.AddMonths(1).AddDays(-1);
-
-            if (today < firstDay) return 0;
-            DateTime limit = today > periodEnd ? periodEnd : today;
-            return (limit - firstDay).Days + 1;
+            return PeriodCalendar.GetElapsedCalendarDays(year, month, today);
         }
 
         // Дневная норма часов: 7.2 ч для ППС (36-часовая неделя, ст. 114 ТК РБ), 8.0 ч для прочего персонала

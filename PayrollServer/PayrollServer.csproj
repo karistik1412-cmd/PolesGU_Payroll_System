@@ -164,6 +164,7 @@
     <Compile Include="Logic\EmployeeService.cs" />
     <Compile Include="Logic\IPayrollStrategy.cs" />
     <Compile Include="Logic\PayrollRules.cs" />
+    <Compile Include="Logic\PeriodCalendar.cs" />
     <Compile Include="Logic\PayrollService.cs" />
     <Compile Include="Logic\SecurityHelper.cs" />
     <Compile Include="Logic\TimesheetService.cs" />
