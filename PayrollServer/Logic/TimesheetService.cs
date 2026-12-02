@@ -93,7 +93,12 @@ namespace PayrollServer.Logic
             hasHours = HasHoursColumns(conn);
             hasAbsence = HasAbsenceColumns(conn);
 
-            if (hasHours && hasAbsence) return;
+            // Столбец удержания проверяется отдельно. Раньше условие выходило
+            // из метода, как только находились столбцы часов и неявок, поэтому
+            // в базе без PenaltyAmount удержание нельзя было сохранить вовсе.
+            bool hasPenalty = HasPenaltyColumn(conn);
+
+            if (hasHours && hasAbsence && hasPenalty) return;
 
             try
             {
@@ -258,20 +263,20 @@ namespace PayrollServer.Logic
                                 ? Convert.ToInt32(reader["NormDays"])
                                 : defaultNormDays;
 
-                            // Для месяца, который ещё не закончился, «норма» — это
-                            // будущие дни: показывать их как отработанные нельзя.
-                            // Прошедшие дни периода — можно: это работа по факту.
-                            int pendingNorm = IsPeriodInProgress(year, month)
-                                ? Math.Max(0, normDays - TimesheetService.GetElapsedWorkingDays(year, month, DateTime.Today))
-                                : 0;
-                            int shownNormDays = normDays - pendingNorm;
+                            // Норма показывается за весь месяц и в текущем месяце:
+                            // зарплата делится на норму месяца, поэтому «2 дня» в
+                            // норме читались бы как полный отработанный месяц.
+                            int shownNormDays = normDays;
+                            bool periodInProgress = IsPeriodInProgress(year, month);
 
-                            // Уже отмеченные дни не урезаем: это факт, и бухгалтер
-                            // мог внести их заранее. Ограничение прошедшими днями
-                            // действует только в расчёте зарплаты.
+                            // По норме подставляются только прошедшие дни: будущие
+                            // ещё не отработаны. Отмеченные в табеле дни не урезаем —
+                            // это факт, и расчёт сам ограничит их прошедшими днями.
                             int factDays = (hasRecord && reader["FactDays"] != DBNull.Value)
                                 ? Convert.ToInt32(reader["FactDays"])
-                                : shownNormDays;
+                                : (periodInProgress
+                                    ? Math.Min(shownNormDays, GetElapsedWorkingDays(year, month, DateTime.Today))
+                                    : shownNormDays);
 
                             decimal normHours = (hasRecord && reader["NormHours"] != DBNull.Value && Convert.ToDecimal(reader["NormHours"]) > 0m)
                                 ? Convert.ToDecimal(reader["NormHours"])
@@ -289,7 +294,7 @@ namespace PayrollServer.Logic
 
                             string status = hasRecord
                                 ? "Из табеля"
-                                : (pendingNorm > 0 ? "Период не закончен" : "По норме");
+                                : (periodInProgress ? "Период не закончен" : "По норме");
 
                             dt.Rows.Add(
                                 empId, category, rate, rawFullName, displayName,
@@ -472,9 +477,28 @@ namespace PayrollServer.Logic
                 bool hasAbsence;
                 EnsureTimesheetColumns(conn, out hasHours, out hasAbsence);
 
+                // Обычно столбец удержания заводит EnsureTimesheetColumns. Если
+                // база не дала это сделать (нет прав на ALTER), пробуем ещё раз
+                // точечно и только потом сообщаем о проблеме.
                 if (!HasPenaltyColumn(conn))
-                    throw new InvalidOperationException(
-                        "В базе нет столбца PenaltyAmount: выполните Database/UpdateTimesheets.sql.");
+                {
+                    try
+                    {
+                        using (var alter = new SqlCommand(
+                            @"IF COL_LENGTH('dbo.Timesheets', 'PenaltyAmount') IS NULL
+                                ALTER TABLE dbo.Timesheets ADD PenaltyAmount DECIMAL(10, 2) NOT NULL
+                                    CONSTRAINT DF_Ts_Penalty DEFAULT(0);", conn))
+                        {
+                            alter.ExecuteNonQuery();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new InvalidOperationException(
+                            "Не удалось добавить в табель столбец удержания (PenaltyAmount). " +
+                            "Запустите Database/UpdateTimesheets.sql в SSMS. Причина: " + ex.Message);
+                    }
+                }
 
                 string daysCol = DetectDaysColumnName(conn);
 

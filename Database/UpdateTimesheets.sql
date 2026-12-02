@@ -22,6 +22,16 @@ IF COL_LENGTH('dbo.Timesheets', 'VacationDays') IS NULL
     ALTER TABLE dbo.Timesheets ADD VacationDays INT NOT NULL CONSTRAINT DF_Timesheets_VacationDays DEFAULT(0);
 GO
 
+-- 1а. Удержание (штраф, недостача, невозвращённый аванс).
+-- Без этого столбца удержание из табеля не сохраняется.
+IF COL_LENGTH('dbo.Timesheets', 'PenaltyAmount') IS NULL
+    ALTER TABLE dbo.Timesheets ADD PenaltyAmount DECIMAL(10, 2) NOT NULL CONSTRAINT DF_Timesheets_Penalty DEFAULT(0);
+GO
+
+-- Контроль: столбец на месте
+SELECT COL_LENGTH('dbo.Timesheets', 'PenaltyAmount') AS PenaltyAmount_Length;
+GO
+
 -- 2. Таблица Employees: тип занятости и налоговые льготы (ст. 209 НК РБ)
 IF COL_LENGTH('dbo.Employees', 'EmploymentType') IS NULL
     ALTER TABLE dbo.Employees ADD EmploymentType NVARCHAR(60) NOT NULL CONSTRAINT DF_Employees_EmploymentType DEFAULT(N'Основное');
