@@ -27,6 +27,21 @@ namespace PayrollServer.Database
             return new SqlConnection(connectionString);
         }
 
+        // Короткое описание подключения для журнала запуска: видно, к какому
+        // экземпляру SQL Server и к какой базе сервер реально обращается.
+        public static string Describe()
+        {
+            try
+            {
+                var builder = new SqlConnectionStringBuilder(connectionString);
+                return builder.DataSource + " / " + builder.InitialCatalog;
+            }
+            catch (Exception ex)
+            {
+                return "не удалось разобрать строку подключения: " + ex.Message;
+            }
+        }
+
         // Проверка подключения
         public bool TestConnection()
         {

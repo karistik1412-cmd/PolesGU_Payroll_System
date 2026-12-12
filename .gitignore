@@ -361,3 +361,5 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# сборка записки: локальное окружение
+tools/kursach_build/.venv/
