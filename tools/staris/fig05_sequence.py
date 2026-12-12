@@ -147,6 +147,10 @@ def build_payroll():
 
 
 if __name__ == '__main__':
-    build_login()
-    build_payroll()
+    for builder in (build_login, build_payroll):
+        fig = builder()
+        bad = fig.audit()
+        print(builder.__name__, '— замечаний:', len(bad))
+        for b in bad:
+            print('   ', b)
     print('готово')

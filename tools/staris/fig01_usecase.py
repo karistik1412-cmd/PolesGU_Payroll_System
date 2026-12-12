@@ -50,7 +50,7 @@ def build():
         f.actor(x, y, label, name=key, size=8.6 if key != 'base' else 8.2)
 
     # ---- обобщение действующих лиц ----
-    bus = 40
+    bus = 20          # шина обобщения левее подписей действующих лиц
     for key in ('tab', 'buh', 'econ', 'glav', 'adm'):
         f.edge([(bus, A[key][1]), (92, A[key][1])], head='none',
                name='gen_' + key)
@@ -98,10 +98,10 @@ def build():
     # налоги включаются в расчёт
     # налоги включаются в расчёт: стрелка от расчёта к включаемому варианту
     f.edge([(C1, 851), (C1, 766)], head='open', dashed=True, name='d_tax',
-           label='<<include>>', label_off=(70, 0))
+           label='<<include>>', label_off=(112, 0))
     # печать расширяет просмотр аналитики
     f.edge([(C1, 551), (C1, 459)], head='open', dashed=True, name='d_prn',
-           label='<<extend>>', label_off=(66, 0))
+           label='<<extend>>', label_off=(112, 0))
     # экспорт расширяет печать отчёта
     f.edge([(825, R4), (750, R4)], head='open', dashed=True, name='d_exp',
            label='<<extend>>', label_off=(0, 46))
@@ -115,4 +115,4 @@ def build():
 
 
 if __name__ == '__main__':
-    build().crossings()
+    build().audit()

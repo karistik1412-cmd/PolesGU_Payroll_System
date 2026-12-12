@@ -72,59 +72,67 @@ def activity_payroll():
 
 
 def activity_timesheet():
-    f = Fig(1120, 1300)
+    f = Fig(1240, 1560)
     f.title('Диаграмма деятельности: ведение табеля',
             'Вариант использования «Ведение табеля рабочего времени»')
 
-    cx, lx, rx = 560, 250, 870
-    f.circle_state(cx, 1200, 12, 'start')
-    f.edge([(cx, 1188), (cx, 1146)], name='s1')
+    cx, lx, rx = 560, 260, 900
+    f.circle_state(cx, 1370, 12, 'start')
+    f.edge([(cx, 1358), (cx, 1339)], name='s1')
 
-    f.rect(cx, 1115, 600, 56, 'Табельщик выбирает месяц и год', size=9)
-    f.rect(cx, 1015, 640, 56, 'Клиент запрашивает табель:\nкоманда GET_TIMESHEETS',
+    f.rect(cx, 1310, 620, 56, 'Табельщик выбирает месяц и год', size=9)
+    f.rect(cx, 1205, 620, 56, 'Клиент запрашивает табель:\nкоманда GET_TIMESHEETS',
            size=9)
-    f.rect(cx, 915, 640, 56, 'Сервер загружает сотрудников\nкафедры и часы из БД',
+    f.rect(cx, 1110, 620, 56, 'Сервер загружает сотрудников\nкафедры и часы из БД',
            size=9)
-    f.edge([(cx, 1087), (cx, 1043)], name='s2')
-    f.edge([(cx, 987), (cx, 943)], name='s3')
-    f.edge([(cx, 887), (cx, 852)], name='s4')
+    f.edge([(cx, 1282), (cx, 1233)], name='s2')
+    f.edge([(cx, 1177), (cx, 1138)], name='s3')
+    f.edge([(cx, 1082), (cx, 1060)], name='s4')
 
-    f.diamond(cx, 806, 420, 100, 'Способ ввода?', size=9)
-    f.edge([(350, 806), (lx, 806), (lx, 742)], head='arrow', name='b1',
-           label='[вручную]', label_off=(-64, 20))
-    f.edge([(770, 806), (rx, 806), (rx, 742)], head='arrow', name='b2',
-           label='[из файла .xlsx]', label_off=(66, 20))
+    f.diamond(cx, 1010, 400, 100, 'Способ ввода?', size=9, name='inp')
+    f.edge([(360, 1010), (lx, 1010), (lx, 940)], head='arrow', name='b1',
+           label='[вручную]', label_off=(-60, 20))
+    f.edge([(760, 1010), (rx, 1010), (rx, 940)], head='arrow', name='b2',
+           label='[из файла .xlsx]', label_off=(64, 20))
 
-    f.rect(lx, 706, 400, 66, 'Ввод дней и часов\nв таблицу на экране', size=9)
-    f.rect(rx, 706, 420, 76, 'Импорт листа Excel\n(библиотека ClosedXML)',
-           size=9)
+    f.rect(lx, 900, 400, 70, 'Ввод дней и часов\nв таблицу на экране', size=9,
+           name='manual')
+    f.rect(rx, 900, 420, 76, 'Импорт листа Excel\n(библиотека ClosedXML)',
+           size=9, name='import')
 
-    f.diamond(rx, 578, 400, 130, 'Структура\nстолбцов\nсовпадает?', size=8.4)
-    f.edge([(rx, 668), (rx, 643)], name='c1')
+    f.diamond(rx, 760, 380, 130, 'Структура\nстолбцов\nсовпадает?', size=8.4,
+              name='struct')
+    f.edge([(rx, 862), (rx, 825)], name='c1')
 
-    # ошибка импорта: отдельный терминальный блок, в сохранение не попадает
-    f.rect(700, 520, 260, 56, 'Сообщение об ошибке: импорт отменён', size=8.4)
-    f.edge([(680, 578), (680, 548)], head='arrow', name='c2',
-           label='[нет]', label_off=(-44, 6))
+    # ошибка импорта: отдельная терминальная ветка, табель не сохраняется
+    f.rect(940, 600, 300, 60, 'Сообщение об ошибке:\nимпорт отменён', size=8.4,
+           name='err')
+    f.edge([(rx, 695), (rx, 630)], head='arrow', name='c2',
+           label='[нет]', label_off=(46, 0))
+    f.circle_state(940, 440, 14, 'end')
+    f.edge([(940, 570), (940, 454)], name='c7')
 
-    f.rect(cx, 440, 500, 56, 'Сохранение табеля:\nкоманда SAVE_TIMESHEETS',
-           size=9)
-    f.edge([(lx, 673), (lx, 468)], name='c3')
-    f.edge([(rx, 513), (rx, 468)], head='arrow', name='c4', label='[да]',
-           label_off=(34, 0))
+    # успешное сохранение табеля
+    f.rect(480, 580, 520, 58, 'Сохранение табеля:\nкоманда SAVE_TIMESHEETS',
+           size=9, name='save')
+    f.edge([(710, 760), (600, 760), (600, 609)], head='arrow', name='c4',
+           label='[да]', label_off=(0, 18))
+    # ручной ввод идёт в тот же блок сохранения
+    f.edge([(lx, 865), (lx, 609)], head='arrow', name='c3')
 
-    f.rect(cx, 330, 660, 56, 'Сервер обновляет строки\nв MS SQL Server', size=9)
-    f.edge([(cx, 412), (cx, 358)], name='c5')
+    f.rect(480, 480, 520, 56, 'Сервер обновляет строки\nв MS SQL Server', size=9,
+           name='db')
+    f.edge([(480, 551), (480, 508)], name='c5')
 
-    f.circle_state(cx, 220, 14, 'end')
-    f.edge([(cx, 302), (cx, 236)], name='c6')
-    f.text(cx, 120, 'Ошибочный файл не сохраняется: импорт отменяется целиком, '
+    f.circle_state(480, 380, 14, 'end')
+    f.edge([(480, 452), (480, 394)], name='c6')
+    f.text(cx, 190, 'Ошибочный файл не сохраняется: импорт отменяется целиком, '
                     'данные в базе не меняются', size=8.6, italic=True)
     f.save(os.path.join(HERE, 'fig', 'f03_activity_timesheet.png'))
     return f
 
 
 if __name__ == '__main__':
-    activity_payroll().crossings()
-    activity_timesheet().crossings()
+    activity_payroll().audit()
+    activity_timesheet().audit()
     print('готово')

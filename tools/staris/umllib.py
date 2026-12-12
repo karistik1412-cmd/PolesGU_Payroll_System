@@ -76,21 +76,30 @@ class Fig:
         self.ax.set_aspect('equal')
         self.ax.axis('off')
         self.edges = []      # (имя, [точки])
-        self.boxes = {}      # имя -> (x0, y0, x1, y1)
+        self.boxes = {}      # имя -> (x0, y0, x1, y1) — для проверки линий
+        self.tboxes = {}
+        self.soft = {}       # ключ -> вписанная область для надписей
+        # tboxes: имя -> (x0, y0, x1, y1) — рамки «своих» надписей
+        self.text_items = [] # (artist, owner) — надписи и их владельцы
         self._rend = None
 
     # ------------------------------------------------------------ текст --
     def text(self, x, y, s, size=9, ha='center', va='center', weight='normal',
              italic=False, color='black', rotation=0, zorder=6, wrap=None,
-             bbox=None):
+             bbox=None, owner=None):
         """Надпись. size — кегль в пунктах на листе (схема печатается
-        шириной PRINT_MM, см. __init__)."""
+        шириной PRINT_MM, см. __init__). owner — ключ рамки, которой эта
+        надпись принадлежит (её пересечение с этой рамкой не считается
+        ошибкой)."""
         if wrap:
             s = '\n'.join(wrap_text(s, wrap))
-        return self.ax.text(x, y, s, fontsize=size * FS, ha=ha, va=va,
-                            fontweight=weight, fontstyle='italic' if italic else 'normal',
-                            color=color, rotation=rotation, zorder=zorder,
-                            family=SERIF, linespacing=1.25, bbox=bbox)
+        art = self.ax.text(x, y, s, fontsize=size * FS, ha=ha, va=va,
+                           fontweight=weight,
+                           fontstyle='italic' if italic else 'normal',
+                           color=color, rotation=rotation, zorder=zorder,
+                           family=SERIF, linespacing=1.25, bbox=bbox)
+        self.text_items.append((art, owner))
+        return art
 
     def lh(self, size, k=1.30):
         """Высота строки в единицах холста для кегля size (pt на листе)."""
@@ -188,19 +197,23 @@ class Fig:
             ty = cy + (total / 2.0) - step * 0.55
             if sub:
                 ty += step * 0.45
+            own = name or 'rect@%d,%d' % (cx, cy)
+            if name is None:
+                self.tboxes[own] = (x0, y0, x0 + w, y0 + h)
             for i, ln in enumerate(lines):
                 self.text(cx, ty - i * step, ln, size=size,
-                          weight='bold' if bold else 'normal')
+                          weight='bold' if bold else 'normal', owner=own)
             if sub:
                 sy = ty - len(lines) * step + step * 0.05
-                self.text(cx, sy, sub, size=size - 1.6, italic=True, color=GREY)
+                self.text(cx, sy, sub, size=size - 1.6, italic=True,
+                          color=GREY, owner=own)
         return (x0, y0, x0 + w, y0 + h)
 
     def class_box(self, cx, cy, w, header, attrs=(), ops=(), stereo='',
                   size=8.6, name=None, fill='white'):
         """Класс UML: стереотип, имя, атрибуты, операции — три секции."""
         row = self.lh(size)
-        h_head = row * (2.0 if stereo else 1.35)
+        h_head = row * (2.45 if stereo else 1.40)
         h_attr = row * (len(attrs) + 1.0) if attrs else row * 0.45
         h_ops = row * (len(ops) + 1.0) if ops else row * 0.45
         h = h_head + h_attr + h_ops
@@ -208,14 +221,17 @@ class Fig:
         self.ax.add_patch(Rectangle((x0, y0), w, h, facecolor=fill,
                                     edgecolor='black', linewidth=LINE, zorder=3))
         y_head = y0 + h
+        own = name or 'class@%d,%d' % (cx, cy)
+        if name is None:
+            self.tboxes[own] = (x0, y0, x0 + w, y0 + h)
         if stereo:
-            self.text(cx, y_head - row * 0.6, stereo, size=size - 0.6,
-                      italic=True)
-            self.text(cx, y_head - row * 1.45, header, size=size + 0.6,
-                      weight='bold')
+            self.text(cx, y_head - row * 0.62, stereo, size=size - 0.6,
+                      italic=True, owner=own)
+            self.text(cx, y_head - row * 1.80, header, size=size + 0.6,
+                      weight='bold', owner=own)
         else:
-            self.text(cx, y_head - row * 0.68, header, size=size + 0.6,
-                      weight='bold')
+            self.text(cx, y_head - row * 0.72, header, size=size + 0.6,
+                      weight='bold', owner=own)
         self.ax.plot([x0, x0 + w], [y_head - h_head, y_head - h_head],
                      color='black', lw=LINE * 0.85, zorder=4)
         limit = w - 18
@@ -224,7 +240,7 @@ class Fig:
             over = self.text_width(a, size) - limit
             if over > 0:
                 print('  ~ строка шире рамки на %.0f ед.: %s' % (over, a))
-            self.text(x0 + 9, y, a, size=size, ha='left')
+            self.text(x0 + 9, y, a, size=size, ha='left', owner=own)
             y -= row
         y_ops = y0 + h_ops
         self.ax.plot([x0, x0 + w], [y_ops, y_ops], color='black',
@@ -234,7 +250,7 @@ class Fig:
             over = self.text_width(o, size) - limit
             if over > 0:
                 print('  ~ строка шире рамки на %.0f ед.: %s' % (over, o))
-            self.text(x0 + 9, y, o, size=size, ha='left')
+            self.text(x0 + 9, y, o, size=size, ha='left', owner=own)
             y -= row
         if name:
             self.boxes[name] = (x0, y0, x0 + w, y0 + h)
@@ -252,11 +268,13 @@ class Fig:
         self.ax.add_patch(Rectangle((x0, y0 + h - tab_h), tab_w, tab_h,
                                     facecolor='white', edgecolor='black',
                                     linewidth=LINE, zorder=4))
+        own = name or 'pkg@%d,%d' % (cx, cy)
+        self.tboxes[own] = (x0, y0, x0 + w, y0 + h + 2)
         self.text(x0 + tab_w / 2, y0 + h - tab_h / 2, header, size=size,
-                  weight='bold')
+                  weight='bold', owner=own)
         if stereo:
             self.text(x0 + w / 2, y0 + h - tab_h - 16, stereo, size=size - 1.4,
-                      italic=True, color=GREY)
+                      italic=True, color=GREY, owner=own)
         if name:
             self.boxes[name] = (x0, y0, x0 + w, y0 + h)
         return (x0, y0, x0 + w, y0 + h)
@@ -280,61 +298,85 @@ class Fig:
         avail = w - 46 - 18
         while self.text_width(name, size, 'bold') > avail and size > 5.0:
             size = round(size - 0.2, 2)
+        own = name_key or 'comp@%d,%d' % (cx, cy)
+        if name_key is None:
+            self.tboxes[own] = (x0, y0, x0 + w, y0 + h)
         if stereo:
-            self.text(tx, iy + row * 0.42, name, size=size, ha='left',
-                      weight='bold')
-            self.text(tx, iy + row * 1.30, stereo, size=size - 1.4,
-                      italic=True)
+            self.text(tx, iy, name, size=size, ha='left', weight='bold',
+                      owner=own)
+            self.text(tx, iy + row * 0.95, stereo, size=size - 1.4,
+                      italic=True, owner=own)
         else:
-            self.text(tx, iy, name, size=size, ha='left', weight='bold')
+            self.text(tx, iy, name, size=size, ha='left', weight='bold',
+                      owner=own)
         if sub:
-            self.text(tx, iy - row * 0.85, sub, size=size - 1.4, color=GREY)
+            self.text(tx, iy - row * 0.85, sub, size=size - 1.4, color=GREY,
+                      owner=own)
         if name_key:
             self.boxes[name_key] = (x0, y0, x0 + w, y0 + h)
         return (x0, y0, x0 + w, y0 + h)
 
-    def node(self, cx, cy, w, h, name, stereo='', keys=(), size=9, name_key=None):
-        """Узел развёртывания: объёмный блок + список артефактов."""
+    def node(self, cx, cy, w, h, name, stereo='', keys=(), size=9,
+             name_key=None):
+        """Узел развёртывания: объёмный блок + список артефактов.
+
+        Объём рисуется тремя видимыми рёбрами (верхнее, правое и два
+        коротких «отвода» внутрь): средняя линия верхней грани не рисуется,
+        иначе она перечёркивает имя узла.
+        """
         x0, y0 = cx - w / 2.0, cy - h / 2.0
-        dx, dy = 13, 11
-        self.ax.add_patch(Polygon([[x0 + dx, y0 + h], [x0 + w, y0 + h],
-                                   [x0 + w, y0 + dy], [x0 + dx, y0 + dy]],
-                                  closed=True, facecolor='white',
-                                  edgecolor='black', linewidth=LINE, zorder=2))
-        self.ax.add_patch(Polygon([[x0 + w, y0], [x0 + w + dx, y0 + dy],
-                                   [x0 + w + dx, y0 + h + dy], [x0 + w, y0 + h]],
-                                  closed=True, facecolor='white',
-                                  edgecolor='black', linewidth=LINE, zorder=2))
+        x1, y1 = x0 + w, y0 + h
+        dx, dy = 12, 10
+        # «отводы» от углов к задней грани
+        self.ax.plot([x0, x0 + dx], [y1, y1 + dy], color='black', lw=LINE,
+                     zorder=2)
+        self.ax.plot([x1, x1 + dx], [y0, y0 + dy], color='black', lw=LINE,
+                     zorder=2)
+        self.ax.plot([x1, x1 + dx], [y1, y1 + dy], color='black', lw=LINE,
+                     zorder=2)
+        # задние рёбра объёма
+        self.ax.plot([x0 + dx, x1 + dx], [y1 + dy, y1 + dy], color='black',
+                     lw=LINE, zorder=2)
+        self.ax.plot([x1 + dx, x1 + dx], [y0 + dy, y1 + dy], color='black',
+                     lw=LINE, zorder=2)
+        # передняя грань
         self.ax.add_patch(Rectangle((x0, y0), w, h, facecolor='white',
-                                    edgecolor='black', linewidth=LINE, zorder=3))
+                                    edgecolor='black', linewidth=LINE,
+                                    zorder=3))
+        own = name_key or 'node@%d,%d' % (cx, cy)
+        self.tboxes[own] = (x0, y0, x1, y1)
         row = self.lh(size)
         if stereo:
-            self.text(x0 + w / 2, y0 + h - row * 0.7, stereo,
-                      size=size - 1.4, italic=True, color=GREY)
-            self.text(x0 + w / 2, y0 + h - row * 1.7, name, size=size,
-                      weight='bold')
-            y = y0 + h - row * 2.9
+            self.text(cx, y1 - row * 0.75, stereo, size=size - 1.4,
+                      italic=True, color=GREY, owner=own)
+            self.text(cx, y1 - row * 1.85, name, size=size, weight='bold',
+                      owner=own)
+            y = y1 - row * 3.1
         else:
-            self.text(x0 + w / 2, y0 + h - row * 0.8, name, size=size,
-                      weight='bold')
-            y = y0 + h - row * 2.0
+            self.text(cx, y1 - row * 0.9, name, size=size, weight='bold',
+                      owner=own)
+            y = y1 - row * 2.2
         for k in keys:
-            self.ax.add_patch(Rectangle((x0 + 18, y - row * 0.62), w - 36,
+            self.ax.add_patch(Rectangle((x0 + 16, y - row * 0.62), w - 32,
                                         row * 1.24, facecolor='white',
                                         edgecolor='black',
                                         linewidth=LINE * 0.9, zorder=4))
-            self.text(x0 + w / 2, y, k, size=size - 1.6)
-            y -= row * 1.7
+            self.text(cx, y, k, size=size - 1.6, owner=own)
+            y -= row * 1.75
         if name_key:
-            self.boxes[name_key] = (x0, y0, x0 + w + dx, y0 + h + dy)
-        return (x0, y0, x0 + w, y0 + h)
+            self.boxes[name_key] = (x0, y0, x1 + dx, y1 + dy)
+        return (x0, y0, x1, y1)
 
     def actor(self, cx, cy, label, size=9, name=None, scale=1.0):
-        """Действующее лицо: фигурка и подпись под ней."""
+        """Действующее лицо: фигурка и подпись под ней.
+
+        Тело рисуется чёрными линиями, а голова — окружностью с белой
+        заливкой поверх шеи: иначе вертикальная линия туловища проходит
+        сквозь голову (как «палка в голове» на схеме).
+        """
         s = scale
-        self.ax.add_patch(Circle((cx, cy + 30 * s), 9 * s, facecolor='white',
-                                 edgecolor='black', linewidth=LINE, zorder=4))
-        self.ax.plot([cx, cx], [cy + 30 * s, cy + 2 * s], color='black',
+        # туловище, руки, ноги — до головы, чтобы заливка её перекрыла
+        self.ax.plot([cx, cx], [cy + 26 * s, cy + 2 * s], color='black',
                      lw=LINE, zorder=4)
         self.ax.plot([cx - 17 * s, cx + 17 * s], [cy + 22 * s, cy + 22 * s],
                      color='black', lw=LINE, zorder=4)
@@ -342,10 +384,19 @@ class Fig:
                      color='black', lw=LINE, zorder=4)
         self.ax.plot([cx, cx + 13 * s], [cy + 2 * s, cy - 20 * s],
                      color='black', lw=LINE, zorder=4)
+        # голова выше всех остальных элементов фигурки
+        self.ax.add_patch(Circle((cx, cy + 30 * s), 9.5 * s, facecolor='white',
+                                 edgecolor='black', linewidth=LINE, zorder=6))
         lines = self.wrap_measured(label, 128 * s, size, 'bold')
+        own = name or 'actor@%d,%d' % (cx, cy)
+        step = self.lh(size) * 0.95
+        top = cy - 34 * s
+        bot = top - (len(lines) - 1) * step - step * 0.6
+        self.tboxes[own + '#label'] = (cx - 68 * s, bot, cx + 68 * s,
+                                       top + step * 0.6)
         for i, ln in enumerate(lines):
-            self.text(cx, cy - 34 * s - i * self.lh(size) * 0.95, ln,
-                      size=size, weight='bold')
+            self.text(cx, top - i * step, ln, size=size, weight='bold',
+                      owner=own + '#label')
         if name:
             self.boxes[name] = (cx - 22 * s, cy - 46 * s, cx + 22 * s,
                                 cy + 42 * s)
@@ -360,13 +411,21 @@ class Fig:
             # в эллипс вписывается прямоугольник ~0.70 ширины и 0.62 высоты
             lines, size = self.fit_label(label, w * 0.80, h * 0.68, size,
                                          pad_w=26, pad_h=2)
+        lines = [ln.replace('{абстрактный}', '{абстр.}') for ln in lines]
         step = self.lh(size)
         total = len(lines) * step
+        own = name or 'ellipse@%d,%d' % (cx, cy)
+        if name is None:
+            self.tboxes[own] = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
         for i, ln in enumerate(lines):
             self.text(cx, cy + total / 2 - step * 0.55 - i * step, ln,
-                      size=size)
+                      size=size, owner=own)
         if name:
+            # в проверках участвует вписанный прямоугольник, а не габарит:
+            # подпись у вершины эллипса не должна считаться наложением
             self.boxes[name] = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+            self.soft[name] = (cx - w * 0.40, cy - h * 0.34,
+                               cx + w * 0.40, cy + h * 0.34)
         return self.boxes.get(name)
 
     def circle_state(self, cx, cy, r, kind='start'):
@@ -391,11 +450,14 @@ class Fig:
         step2 = self.lh(size - 1.6)
         total = len(lines) * step + len(actions) * step2
         y = cy + total / 2 - step * 0.55
+        own = name_key or 'state@%d,%d' % (cx, cy)
+        if name_key is None:
+            self.tboxes[own] = (x0, y0, x0 + w, y0 + h)
         for ln in lines:
-            self.text(cx, y, ln, size=size, weight='bold')
+            self.text(cx, y, ln, size=size, weight='bold', owner=own)
             y -= step
         for a in actions:
-            self.text(cx, y, a, size=size - 1.6)
+            self.text(cx, y, a, size=size - 1.6, owner=own)
             y -= step2
         if name_key:
             self.boxes[name_key] = (x0, y0, x0 + w, y0 + h)
@@ -411,8 +473,15 @@ class Fig:
                                          pad_w=8, pad_h=0)
             step = self.lh(size)
             top = cy + (len(lines) - 1) * step / 2
+            own = name or 'diamond@%d,%d' % (cx, cy)
+            if name is None:
+                self.tboxes[own] = (cx - w / 2, cy - h / 2,
+                                    cx + w / 2, cy + h / 2)
+            else:
+                self.soft[name] = (cx - w * 0.40, cy - h * 0.34,
+                                   cx + w * 0.40, cy + h * 0.34)
             for i, ln in enumerate(lines):
-                self.text(cx, top - i * step, ln, size=size)
+                self.text(cx, top - i * step, ln, size=size, owner=own)
         if name:
             self.boxes[name] = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
         return self.boxes.get(name)
@@ -443,7 +512,7 @@ class Fig:
             p0, p1 = pts[idx - 1], pts[idx]
             mx, my = (p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0
             self.text(mx + label_off[0], my + label_off[1], label, size=size,
-                      ha=ha)
+                      ha=ha, owner='edge:' + (name or ''), zorder=7)
         return pts
 
     def _head(self, p0, p1, kind, color='black', lw=LINE):
@@ -475,6 +544,102 @@ class Fig:
                  [p1[0] - ux * 2 * L, p1[1] - uy * 2 * L],
                  [bx - px * W, by - py * W]],
                 closed=True, facecolor='black', edgecolor=color, zorder=6))
+
+    # ------------------------------------------------- рамки надписей --
+    def _text_bbox(self, art):
+        """Рамка надписи в единицах холста."""
+        bb = art.get_window_extent(renderer=self._renderer())
+        px_per_unit = (self.fig.get_size_inches()[0] * self.fig.dpi) / self.w
+        x0 = bb.x0 / px_per_unit
+        x1 = bb.x1 / px_per_unit
+        y0 = bb.y0 / px_per_unit
+        y1 = bb.y1 / px_per_unit
+        return (x0, y0, x1, y1)
+
+    @staticmethod
+    def _seg_hits_rect(a, b, r, pad=1.0):
+        """Отрезок заходит внутрь прямоугольника r (не только касается)."""
+        x0, y0, x1, y1 = r[0] + pad, r[1] + pad, r[2] - pad, r[3] - pad
+        if x1 <= x0 or y1 <= y0:
+            return False
+        # отрезок целиком сбоку — не задевает
+        if max(a[0], b[0]) <= x0 or min(a[0], b[0]) >= x1:
+            return False
+        if max(a[1], b[1]) <= y0 or min(a[1], b[1]) >= y1:
+            return False
+        # вертикальный/горизонтальный отрезок — проверяем попадание
+        if abs(a[0] - b[0]) < 1e-9:
+            return x0 < a[0] < x1 and min(a[1], b[1]) < y1 and max(a[1], b[1]) > y0
+        if abs(a[1] - b[1]) < 1e-9:
+            return y0 < a[1] < y1 and min(a[0], b[0]) < x1 and max(a[0], b[0]) > x0
+        return True
+
+    @staticmethod
+    def _rects_overlap(r1, r2, pad=1.0):
+        return (min(r1[2], r2[2]) - max(r1[0], r2[0]) > pad and
+                min(r1[3], r2[3]) - max(r1[1], r2[1]) > pad)
+
+    def text_collisions(self, verbose=True):
+        """Надписи, которые попадают на линии или внутрь чужих блоков.
+
+        Своя рамка (владелец надписи) и подпись на белой плашке не
+        считаются: плашка сама закрывает линию.
+        """
+        segs = []
+        for name, pts in self.edges:
+            for a, b in zip(pts, pts[1:]):
+                if abs(a[0] - b[0]) < 1e-9 and abs(a[1] - b[1]) < 1e-9:
+                    continue
+                segs.append((name, a, b))
+        on_line, in_box, overlap = [], [], []
+        boxes = list(self.boxes.items()) + list(self.tboxes.items())
+        for art, owner in self.text_items:
+            if not (art.get_text() or '').strip():
+                continue
+            tb = self._text_bbox(art)
+            if art.get_bbox_patch() is not None:
+                continue          # подпись на белой плашке — линия закрыта
+            for name, a, b in segs:
+                if self._seg_hits_rect(a, b, tb):
+                    on_line.append((art.get_text(), name))
+                    break
+            for key, r in boxes:
+                if key == owner or (key or '').split('#')[0] == \
+                        (owner or '').split('#')[0]:
+                    continue
+                if self._rects_overlap(tb, self.soft.get(key, r)):
+                    in_box.append((art.get_text(), key))
+                    break
+        items = [(a, owner) for a, owner in self.text_items
+                 if (a.get_text() or '').strip() and
+                 a.get_bbox_patch() is None and
+                 not (owner or '').startswith('edge:')]
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                r1 = self._text_bbox(items[i][0])
+                r2 = self._text_bbox(items[j][0])
+                if self._rects_overlap(r1, r2):
+                    overlap.append((items[i][0].get_text(),
+                                    items[j][0].get_text()))
+        if verbose and on_line:
+            print('  ! надпись на линии:')
+            for t in on_line:
+                print('    %r  ×  линия %s' % t)
+        if verbose and in_box:
+            print('  ! надпись внутри чужого блока:')
+            for t in in_box:
+                print('    %r  ×  блок %s' % t)
+        if verbose and overlap:
+            print('  ! надписи накладываются друг на друга:')
+            for t in overlap:
+                print('    %r  ×  %r' % t)
+        return on_line + in_box + overlap
+
+    def audit(self, verbose=True):
+        """Полная проверка схемы: линии, блоки, надписи."""
+        res = self.crossings(verbose=verbose)
+        res += self.text_collisions(verbose=verbose)
+        return res
 
     # -------------------------------------------------------- проверки --
     def crossings(self, verbose=True):
@@ -529,6 +694,14 @@ class Fig:
                 else:
                     set_lw([v * scale for v in lw])
         self.fig.savefig(path, dpi=self.fig.dpi, facecolor='white')
+        # рендер кешируем до закрытия фигуры: иначе audit() после save()
+        # не сможет измерить надписи
+        if self._rend is None:
+            try:
+                self.fig.canvas.draw()
+                self._rend = self.fig.canvas.get_renderer()
+            except Exception:
+                self._rend = None
         plt.close(self.fig)
         return path
 

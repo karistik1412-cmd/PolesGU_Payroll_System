@@ -30,7 +30,7 @@ def build_deployment():
     # ------------------------------------------------------------- узлы --
     f.node(300, 780, 330, 170, 'Рабочая станция 1', stereo='<<процессор>>',
            keys=('PayrollClientExe',), name_key='ws1')
-    f.node(300, 470, 330, 170, 'Рабочая станция 2', stereo='<<процессор>>',
+    f.node(280, 520, 330, 170, 'Рабочая станция 2', stereo='<<процессор>>',
            keys=('PayrollClientExe',), name_key='ws2')
     f.node(800, 680, 360, 300, 'Сервер приложений', stereo='<<процессор>>',
            keys=('PayrollServerExe',), name_key='app')
@@ -38,16 +38,16 @@ def build_deployment():
            stereo='<<процессор>>', keys=('PayrollDB',), name_key='db')
 
     # --------------------------------------------------------- устройство --
-    f.rect(1290, 270, 280, 100, 'Принтер', size=9, bold=True,
-           sub='<<устройство>>', name='printer')
+    f.node(1290, 270, 260, 120, 'Принтер', stereo='<<устройство>>',
+           name_key='printer')
 
     # ------------------------------------------------------------- связи --
     f.edge([(465, 780), (620, 780)], head='none', name='c1')
     f.text(542, 800, 'TCP/IP', size=8.0, bbox=WHITE)
 
-    f.edge([(465, 470), (540, 470), (540, 610), (620, 610)],
+    f.edge([(445, 520), (555, 520), (555, 610), (620, 610)],
            head='none', name='c2')
-    f.text(500, 440, 'TCP/IP', size=8.0, bbox=WHITE)
+    f.text(500, 550, 'TCP/IP', size=8.0, ha='center', bbox=WHITE)
 
     f.edge([(995, 680), (1130, 680)], head='none', name='c3')
     f.text(1062, 700, 'SQL', size=8.0, bbox=WHITE)
@@ -66,7 +66,7 @@ def build_deployment():
 
 if __name__ == '__main__':
     fig = build_deployment()
-    bad = fig.crossings()
+    bad = fig.audit()
     print('build_deployment — пересечений:', len(bad))
     for b in bad:
         print('   ', b)
