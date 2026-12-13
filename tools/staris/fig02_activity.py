@@ -56,11 +56,12 @@ def activity_payroll():
     f.rect(rx, 440, 420, 56, 'Сумма к выплате', size=9)
     f.edge([(rx, 535), (rx, 468)], name='e3')
 
-    # слияние веток и сохранение результата
-    f.edge([(lx, 535), (lx, 380)], name='e4')
-    f.edge([(rx, 412), (rx, 380)], name='e5')
-    f.edge([(lx, 380), (rx, 380)], name='merge_h')
-    f.edge([(cx, 380), (cx, 344)], name='merge_v')
+    # слияние веток: обе ветви опускаются до общей горизонтали, дальше —
+    # одна стрелка в блок сохранения (на горизонтали наконечника нет)
+    f.edge([(lx, 535), (lx, 380)], head='none', name='e4')
+    f.edge([(rx, 412), (rx, 380)], head='none', name='e5')
+    f.edge([(lx, 380), (rx, 380)], head='none', name='merge_h')
+    f.edge([(cx, 380), (cx, 344)], head='arrow', name='merge_v')
 
     f.rect(cx, 315, 640, 58, 'Сохранение ведомости\nв MS SQL Server', size=9)
     f.circle_state(cx, 190, 14, 'end')
@@ -117,8 +118,10 @@ def activity_timesheet():
            size=9, name='save')
     f.edge([(710, 760), (600, 760), (600, 609)], head='arrow', name='c4',
            label='[да]', label_off=(0, 18))
-    # ручной ввод идёт в тот же блок сохранения
-    f.edge([(lx, 865), (lx, 609)], head='arrow', name='c3')
+    # ручной ввод входит в тот же блок сохранения; на горизонтали слияния
+    # наконечник не рисуется — стрелка одна, в блок сохранения
+    f.edge([(lx, 865), (lx, 660), (600, 660)], head='none', name='c3')
+    f.edge([(600, 660), (600, 609)], head='arrow', name='c3v')
 
     f.rect(480, 480, 520, 56, 'Сервер обновляет строки\nв MS SQL Server', size=9,
            name='db')

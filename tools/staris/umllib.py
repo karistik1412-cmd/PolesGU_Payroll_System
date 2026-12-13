@@ -597,8 +597,8 @@ class Fig:
             if not (art.get_text() or '').strip():
                 continue
             tb = self._text_bbox(art)
-            if art.get_bbox_patch() is not None:
-                continue          # подпись на белой плашке — линия закрыта
+            # подпись на белой плашке закрывает линию только под собой:
+            # вылезание за плашку на чужой блок всё равно проверяем
             for name, a, b in segs:
                 if self._seg_hits_rect(a, b, tb):
                     on_line.append((art.get_text(), name))
@@ -612,7 +612,6 @@ class Fig:
                     break
         items = [(a, owner) for a, owner in self.text_items
                  if (a.get_text() or '').strip() and
-                 a.get_bbox_patch() is None and
                  not (owner or '').startswith('edge:')]
         for i in range(len(items)):
             for j in range(i + 1, len(items)):

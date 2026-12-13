@@ -20,7 +20,7 @@ import os
 from umllib import Fig
 
 OUT = os.path.join(os.path.dirname(__file__), 'fig', 'f01_usecase.png')
-W, H = 1680, 1460
+W, H = 1780, 1460
 
 C1, C2 = 620, 950
 R1, R2, R3, R4, R5, R6 = 1060, 890, 590, 420, 250, 1300
@@ -50,13 +50,14 @@ def build():
         f.actor(x, y, label, name=key, size=8.6 if key != 'base' else 8.2)
 
     # ---- обобщение действующих лиц ----
-    bus = 20          # шина обобщения левее подписей действующих лиц
+    bus = 14          # шина обобщения левее подписей действующих лиц
+    # линия обобщения доходит до фигурки (туловище — x = 140 ± 22)
     for key in ('tab', 'buh', 'econ', 'glav', 'adm'):
-        f.edge([(bus, A[key][1]), (92, A[key][1])], head='none',
+        f.edge([(bus, A[key][1]), (120, A[key][1])], head='none',
                name='gen_' + key)
     f.edge([(bus, R5), (bus, R1)], head='none', name='gen_bus')
     f.edge([(bus, R1), (bus, R6)], head='none', name='gen_up')
-    f.edge([(bus, R6), (92, R6)], head='triangle', name='gen_base')
+    f.edge([(bus, R6), (120, R6)], head='triangle', name='gen_base')
 
     # ---- варианты использования ----
     UC = {
@@ -94,7 +95,7 @@ def build():
            label='<<extend>>', label_off=(0, 44))
     # начисление аванса расширяет расчёт заработной платы
     f.edge([(830, R2), (765, R2)], head='open', dashed=True, name='d_adv',
-           label='<<extend>>', label_off=(0, -42))
+           label='<<extend>>', label_off=(-28, -44))
     # налоги включаются в расчёт
     # налоги включаются в расчёт: стрелка от расчёта к включаемому варианту
     f.edge([(C1, 851), (C1, 766)], head='open', dashed=True, name='d_tax',

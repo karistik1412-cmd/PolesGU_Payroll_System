@@ -44,11 +44,11 @@ def frame(f, x0, y0, x1, y1, header, row=46, hdr_x=None):
 
 
 def build():
-    f = Fig(1640, 1800)
+    f = Fig(1640, 1860)
     f.title('Диаграмма классов: пакеты Boundaries, Control, Entities',
             'Стереотипы, атрибуты с типами и кратности ассоциаций')
 
-    Y1, Y2, Y3 = 1430, 1030, 660
+    Y1, Y2, Y3 = 1480, 1060, 660      # полосы разведены по вертикали
 
     # ---------------- границы (экраны клиента) ----------------
     b1 = f.class_box(305, Y1, 440, 'LoginWindow',
@@ -148,12 +148,12 @@ def build():
     f.edge([(1235, Y3), (1330, Y3)], head='none', name='c3',
            label='0..*', label_off=(0, 30))
 
-    f.text(100, 360, 'Boundaries — формы WPF-клиента; Control — серверные '
+    f.text(100, 350, 'Boundaries — формы WPF-клиента; Control — серверные '
                      'сервисы бизнес-логики;',
            size=8.2, italic=True, ha='left')
-    f.text(100, 326, 'Entities — таблицы базы данных MS SQL Server',
+    f.text(100, 316, 'Entities — таблицы базы данных MS SQL Server',
            size=8.2, italic=True, ha='left')
-    f.text(100, 292, 'Сплошная стрелка — однонаправленная ассоциация, '
+    f.text(100, 282, 'Сплошная стрелка — однонаправленная ассоциация, '
                      'ромб — агрегация; у концов линий указана кратность',
            size=8.2, italic=True, ha='left')
     f.save(OUT)
