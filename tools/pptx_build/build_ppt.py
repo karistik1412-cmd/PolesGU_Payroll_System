@@ -22,6 +22,7 @@ ROOT = HERE.parent.parent
 OUT = ROOT / 'Презентация_система_расчёта_ЗП.pptx'
 FIG = HERE.parent / 'staris' / 'fig'
 SHOTS = ROOT / 'google_drive' / 'shots'
+PDFIMG = ROOT / 'google_drive' / 'pdf_images'
 
 FONT = 'Arial'
 MONO = 'Consolas'
@@ -240,12 +241,21 @@ def build():
         ['Итого (из 25)', '17', '20', '18', '17'],
     ], [11.4, 4.8, 4.8, 4.8, 4.8], Cm(3.7), size=14,
         center_cols=(1, 2, 3, 4), bold_rows=(6,))
-    tf = textbox(s, LM, Cm(11.6), CW, Cm(3.0))
+    tf = textbox(s, LM, Cm(9.4), CW, Cm(1.7))
     put(tf, 'Пятибалльная шкала (5 — отлично, 1 — плохо). Решающие '
             'для бухгалтерии вуза критерии: стоимость владения '
             'и простота внедрения — поэтому выбрана собственная '
             'разработка.', size=14, italic=True, color=GRAY, first=True,
         space_after=0)
+    # скриншоты аналогов из пояснительной записки
+    cellw = 10.2
+    for i, (img, name) in enumerate([
+            (PDFIMG / 'p13_04.png', 'ИС: БУ'),
+            (PDFIMG / 'p12_03.jpg', 'ПАРУС-Бюджет'),
+            (PDFIMG / 'p10_01.jpg', 'БЭСТ-5')]):
+        x = LM + i * Cm(cellw)
+        fit_image(s, img, x, Cm(11.55), Cm(cellw), Cm(5.95))
+        caption(s, name, x, Cm(17.7), Cm(cellw), size=15)
 
     # 5 ----------------------------------------------- расчётные формулы
     s = add_slide(prs)
@@ -495,9 +505,19 @@ CREATE TABLE PayrollCalculations (
         ['7', 'Повторное сохранение расчёта за месяц (без дублей)',
          'Пройден'],
     ], [1.6, 22.4, 6.6], Cm(5.3), size=14, center_cols=(0, 2))
-    tf = textbox(s, LM, Cm(13.8), CW, Cm(2.4))
+    tf = textbox(s, LM, Cm(11.7), CW, Cm(1.0))
     put(tf, 'Все тесты пройдены успешно', size=26, bold=True,
         align=PP_ALIGN.CENTER, first=True, space_after=0)
+    # результаты тестов — скриншоты из пояснительной записки
+    cellw = 7.65
+    for i, (img, name) in enumerate([
+            (PDFIMG / 'p46_24.png', 'Тест 1 · вход и меню по ролям'),
+            (PDFIMG / 'p48_26.png', 'Тест 2 · импорт табеля'),
+            (PDFIMG / 'p48_27.png', 'Тест 3 · расчёт ведомости'),
+            (PDFIMG / 'p49_28.png', 'Тест 4 · графики и печать')]):
+        x = LM + i * Cm(cellw)
+        fit_image(s, img, x, Cm(13.05), Cm(cellw), Cm(4.95))
+        caption(s, name, x, Cm(18.05), Cm(cellw), size=13)
 
     # 18 ----------------------------------------------- скриншоты
     s = add_slide(prs)
