@@ -158,14 +158,24 @@ namespace PayrollServer.Logic
             hasBenefits = CheckColumn(conn, "BenefitCategory") && CheckColumn(conn, "ChildrenBenefit");
         }
 
-        private static bool CheckColumn(SqlConnection conn, string colName)
+        // Проверка колонки в конкретной таблице. Раньше метод был жёстко
+        // привязан к dbo.Employees, и проверка колонки Coefficient в Positions
+        // всегда давала «нет» — справочник коэффициентов приходил пустым.
+        private static bool CheckColumn(SqlConnection conn, string table, string colName)
         {
             using (var cmd = new SqlCommand(
-                "SELECT CASE WHEN COL_LENGTH('dbo.Employees', @col) IS NOT NULL THEN 1 ELSE 0 END", conn))
+                "SELECT CASE WHEN COL_LENGTH(@table, @col) IS NOT NULL THEN 1 ELSE 0 END", conn))
             {
+                cmd.Parameters.AddWithValue("@table", "dbo." + table);
                 cmd.Parameters.AddWithValue("@col", colName);
                 return Convert.ToInt32(cmd.ExecuteScalar()) == 1;
             }
+        }
+
+        // То же для таблицы сотрудников — так вызывающий код читается короче
+        private static bool CheckColumn(SqlConnection conn, string colName)
+        {
+            return CheckColumn(conn, "Employees", colName);
         }
 
         public DataTable GetEmployees()
@@ -185,6 +195,10 @@ namespace PayrollServer.Logic
             dt.Columns.Add("Льготы", typeof(string));
             dt.Columns.Add("Дата приёма", typeof(DateTime));
 
+            // Категория должности (1 — ППС, 2 — персонал): клиент по ней
+            // выбирает, какие коэффициенты показывать в подсказке к формуле.
+            dt.Columns.Add("Category", typeof(int));
+
             using (var conn = DbConnection.GetInstance().GetConnection())
             {
                 conn.Open();
@@ -199,6 +213,7 @@ namespace PayrollServer.Logic
                 string query = $@"
                     SELECT e.EmployeeID, e.PositionID, e.DepartmentID,
                            e.FullName, d.DepartmentName, p.PositionName,
+                           ISNULL(p.Category, 1) AS Category,
                            ISNULL(e.ExperienceYears, 0) AS ExperienceYears,
                            ISNULL(e.Rate, 1.0) AS Rate,
                            {empTypeExpr} AS EmploymentType,
@@ -225,6 +240,7 @@ namespace PayrollServer.Logic
                         string fullName = reader["FullName"].ToString();
                         string dept = FormatDepartmentName(reader["DepartmentName"].ToString());
                         string pos = reader["PositionName"].ToString();
+                        int posCategory = Convert.ToInt32(reader["Category"]);
                         decimal rate = Convert.ToDecimal(reader["Rate"]);
                         string empType = NormalizeEmploymentType(reader["EmploymentType"].ToString());
                         DateTime hireDate = Convert.ToDateTime(reader["HireDate"]);
@@ -235,9 +251,22 @@ namespace PayrollServer.Logic
 
                         string benefitsLabel = FormatBenefitsSummary(benCat, childBen);
 
-                        dt.Rows.Add(
-                            empId, posId, deptId, benCat, childBen,
-                            fullName, dept, pos, exp, rate, empType, benefitsLabel, hireDate);
+                        DataRow row = dt.NewRow();
+                        row["EmployeeID"] = empId;
+                        row["PositionID"] = posId;
+                        row["DepartmentID"] = deptId;
+                        row["BenefitCategory"] = benCat;
+                        row["ChildrenBenefit"] = childBen;
+                        row["ФИО"] = fullName;
+                        row["Кафедра"] = dept;
+                        row["Должность"] = pos;
+                        row["Стаж, лет"] = exp;
+                        row["Ставка"] = rate;
+                        row["Тип занятости"] = empType;
+                        row["Льготы"] = benefitsLabel;
+                        row["Дата приёма"] = hireDate;
+                        row["Category"] = posCategory;
+                        dt.Rows.Add(row);
                     }
                 }
             }
@@ -510,8 +539,61 @@ namespace PayrollServer.Logic
             return dt;
         }
 
+        // Коэффициенты должностей для подсказки к формуле расчёта.
+        // Колонки Coefficient в старой базе может не быть — тогда возвращаем
+        // пустую таблицу, и подсказка показывает только формулу.
+        public DataTable GetPositionCoefficients()
+        {
+            DataTable dt = new DataTable();
+            dt.Columns.Add("PositionID", typeof(int));
+            dt.Columns.Add("PositionName", typeof(string));
+            dt.Columns.Add("Category", typeof(int));
+            dt.Columns.Add("Coefficient", typeof(decimal));
+            dt.Columns.Add("CalcSalary", typeof(decimal));
+
+            using (var conn = DbConnection.GetInstance().GetConnection())
+            {
+                conn.Open();
+                if (!CheckColumn(conn, "Positions", "Coefficient")) return dt;
+
+                // Категория нужна для отбора: у профессорско-преподавательского
+                // состава и у прочего персонала разные наборы должностей.
+                // Колонки Category в старой базе может не быть: тогда читается
+                // один столбец и коэффициент одинаков для всех категорий.
+                bool hasCategory = CheckColumn(conn, "Positions", "Category");
+                string query = hasCategory
+                    ? @"SELECT PositionID, PositionName, ISNULL(Category, 1) AS Category, Coefficient
+                        FROM Positions
+                        WHERE Coefficient IS NOT NULL AND Coefficient > 0
+                        ORDER BY Category, Coefficient"
+                    : @"SELECT PositionID, PositionName, Coefficient
+                        FROM Positions
+                        WHERE Coefficient IS NOT NULL AND Coefficient > 0
+                        ORDER BY Coefficient";
+
+                using (var cmd = new SqlCommand(query, conn))
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        int positionId = Convert.ToInt32(reader["PositionID"]);
+                        string name = reader["PositionName"].ToString();
+                        int category = hasCategory ? Convert.ToInt32(reader["Category"]) : 0;
+                        decimal coefficient = Convert.ToDecimal(reader["Coefficient"]);
+                        dt.Rows.Add(positionId, name, category, coefficient,
+                                    Math.Round(300.00m * coefficient, 2, MidpointRounding.AwayFromZero));
+                    }
+                }
+            }
+            return dt;
+        }
+
         public DataTable GetDepartments()
         {
+            // Справочник аббревиатур читается один раз за запуск: его можно
+            // дополнить в DepartmentAbbreviations.csv без пересборки.
+            DepartmentAbbreviationFile.EnsureLoaded();
+
             DataTable dt = new DataTable();
             using (var conn = DbConnection.GetInstance().GetConnection())
             {

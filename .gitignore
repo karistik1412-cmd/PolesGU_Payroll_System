@@ -361,3 +361,12 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# сборка записки: локальное окружение
+tools/kursach_build/.venv/
+
+# локальное окружение Python для сборки схем
+.venv/
+
+# справочные материалы курсача (не часть проекта)
+/для курсача/
+/Бланк задания*
