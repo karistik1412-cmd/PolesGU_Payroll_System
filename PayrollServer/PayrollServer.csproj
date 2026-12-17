@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -157,9 +157,14 @@
   <ItemGroup>
     <Compile Include="Database\AuthService.cs" />
     <Compile Include="Database\DbConnection.cs" />
+    <Compile Include="Logic\AccountSeeder.cs" />
     <Compile Include="Logic\DashboardService.cs" />
+    <Compile Include="Logic\DepartmentAbbreviationFile.cs" />
+    <Compile Include="Logic\DepartmentAbbreviations.cs" />
     <Compile Include="Logic\EmployeeService.cs" />
     <Compile Include="Logic\IPayrollStrategy.cs" />
+    <Compile Include="Logic\PayrollRules.cs" />
+    <Compile Include="Logic\PeriodCalendar.cs" />
     <Compile Include="Logic\PayrollService.cs" />
     <Compile Include="Logic\SecurityHelper.cs" />
     <Compile Include="Logic\TimesheetService.cs" />
@@ -175,6 +180,9 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />
+    <None Include="DepartmentAbbreviations.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="packages.config" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

@@ -23,46 +23,37 @@ namespace PayrollServer.Logic
             public bool IsPartTime { get; set; }
         }
 
-        // Расчёт количества рабочих дней (пн-пт) в указанном месяце
+        // Рабочие дни, половины месяца и «сколько дней периода прошло» —
+        // чистый календарь в PeriodCalendar.cs. Проброс оставлен, чтобы
+        // существующий код сервера читался как раньше.
         public static int GetWorkingDaysInMonth(int year, int month)
         {
-            if (year < 2000 || year > 2100) year = 2026;
-            if (month < 1 || month > 12) month = 1;
-
-            int daysInMonth = DateTime.DaysInMonth(year, month);
-            int workDays = 0;
-
-            for (int day = 1; day <= daysInMonth; day++)
-            {
-                DayOfWeek dow = new DateTime(year, month, day).DayOfWeek;
-                if (dow != DayOfWeek.Saturday && dow != DayOfWeek.Sunday)
-                {
-                    workDays++;
-                }
-            }
-
-            return workDays;
+            return PeriodCalendar.GetWorkingDaysInMonth(year, month);
         }
 
-        // Рабочие дни первой половины месяца (1–15 число)
         public static int GetFirstHalfWorkingDays(int year, int month)
         {
-            if (year < 2000 || year > 2100) year = 2026;
-            if (month < 1 || month > 12) month = 1;
+            return PeriodCalendar.GetFirstHalfWorkingDays(year, month);
+        }
 
-            int limit = Math.Min(15, DateTime.DaysInMonth(year, month));
-            int workDays = 0;
+        public static bool IsPeriodInProgress(int year, int month)
+        {
+            return PeriodCalendar.IsPeriodInProgress(year, month);
+        }
 
-            for (int day = 1; day <= limit; day++)
-            {
-                DayOfWeek dow = new DateTime(year, month, day).DayOfWeek;
-                if (dow != DayOfWeek.Saturday && dow != DayOfWeek.Sunday)
-                {
-                    workDays++;
-                }
-            }
+        public static bool IsPeriodInFuture(int year, int month)
+        {
+            return PeriodCalendar.IsPeriodInFuture(year, month);
+        }
 
-            return workDays;
+        public static int GetElapsedWorkingDays(int year, int month, DateTime today)
+        {
+            return PeriodCalendar.GetElapsedWorkingDays(year, month, today);
+        }
+
+        public static int GetElapsedCalendarDays(int year, int month, DateTime today)
+        {
+            return PeriodCalendar.GetElapsedCalendarDays(year, month, today);
         }
 
         // Дневная норма часов: 7.2 ч для ППС (36-часовая неделя, ст. 114 ТК РБ), 8.0 ч для прочего персонала
@@ -102,7 +93,12 @@ namespace PayrollServer.Logic
             hasHours = HasHoursColumns(conn);
             hasAbsence = HasAbsenceColumns(conn);
 
-            if (hasHours && hasAbsence) return;
+            // Столбец удержания проверяется отдельно. Раньше условие выходило
+            // из метода, как только находились столбцы часов и неявок, поэтому
+            // в базе без PenaltyAmount удержание нельзя было сохранить вовсе.
+            bool hasPenalty = HasPenaltyColumn(conn);
+
+            if (hasHours && hasAbsence && hasPenalty) return;
 
             try
             {
@@ -114,7 +110,9 @@ namespace PayrollServer.Logic
                     IF COL_LENGTH('dbo.Timesheets', 'SickDays') IS NULL
                         ALTER TABLE dbo.Timesheets ADD SickDays INT NOT NULL CONSTRAINT DF_Ts_SickDays DEFAULT(0);
                     IF COL_LENGTH('dbo.Timesheets', 'VacationDays') IS NULL
-                        ALTER TABLE dbo.Timesheets ADD VacationDays INT NOT NULL CONSTRAINT DF_Ts_VacationDays DEFAULT(0);";
+                        ALTER TABLE dbo.Timesheets ADD VacationDays INT NOT NULL CONSTRAINT DF_Ts_VacationDays DEFAULT(0);
+                    IF COL_LENGTH('dbo.Timesheets', 'PenaltyAmount') IS NULL
+                        ALTER TABLE dbo.Timesheets ADD PenaltyAmount DECIMAL(10, 2) NOT NULL CONSTRAINT DF_Ts_Penalty DEFAULT(0);";
 
                 using (var cmd = new SqlCommand(alterSql, conn))
                 {
@@ -153,6 +151,20 @@ namespace PayrollServer.Logic
             }
         }
 
+        // Есть ли в табеле столбец удержаний (может отсутствовать в старой базе)
+        private static bool HasPenaltyColumn(SqlConnection conn, SqlTransaction tx = null)
+        {
+            string checkSql = @"
+                SELECT CASE
+                    WHEN COL_LENGTH('dbo.Timesheets', 'PenaltyAmount') IS NOT NULL THEN 1 ELSE 0
+                END";
+
+            using (var cmd = new SqlCommand(checkSql, conn, tx))
+            {
+                return Convert.ToInt32(cmd.ExecuteScalar()) == 1;
+            }
+        }
+
         private static bool HasAbsenceColumns(SqlConnection conn, SqlTransaction tx = null)
         {
             string checkSql = @"
@@ -183,6 +195,7 @@ namespace PayrollServer.Logic
             dt.Columns.Add("Норма, ч.", typeof(decimal));
             dt.Columns.Add("Больничный (Б), дн.", typeof(int));
             dt.Columns.Add("Отпуск (О), дн.", typeof(int));
+            dt.Columns.Add("Удержание, руб.", typeof(decimal));
             dt.Columns.Add("Статус", typeof(string));
 
             int defaultNormDays = GetWorkingDaysInMonth(year, month);
@@ -207,11 +220,17 @@ namespace PayrollServer.Logic
                     ? "ISNULL(t.SickDays, 0) AS SickDays, ISNULL(t.VacationDays, 0) AS VacationDays"
                     : "0 AS SickDays, 0 AS VacationDays";
 
+                // Удержание может отсутствовать в старой базе — тогда ноль
+                bool hasPenalty = HasPenaltyColumn(conn);
+                string penaltyExpr = hasPenalty
+                    ? "ISNULL(t.PenaltyAmount, 0) AS PenaltyAmount"
+                    : "CAST(0 AS DECIMAL(10, 2)) AS PenaltyAmount";
+
                 string query = $@"
                     SELECT e.EmployeeID, e.FullName, ISNULL(p.Category, 1) AS Category,
                            ISNULL(e.Rate, 1.0) AS Rate, {empTypeExpr} AS EmploymentType,
                            t.TimesheetID, t.[{daysCol}] AS FactDays, t.NormDays,
-                           {hoursExpr}, {absenceExpr}
+                           {hoursExpr}, {absenceExpr}, {penaltyExpr}
                     FROM Employees e
                     JOIN Positions p ON e.PositionID = p.PositionID
                     LEFT JOIN Timesheets t ON e.EmployeeID = t.EmployeeID AND t.[Month] = @m AND t.[Year] = @y
@@ -235,21 +254,33 @@ namespace PayrollServer.Logic
                             string empType = reader["EmploymentType"].ToString();
                             bool isPartTime = EmployeeService.IsPartTime(empType);
 
-                            // Если запись по внутреннему совместительству — помечаем аккуратно «(совм.)»
-                            string displayName = isPartTime ? $"{rawFullName} (совм.)" : rawFullName;
+                            // Пометку «(совм.)» в ФИО не добавляем: в табеле уже есть столбец
+                            // «Статус», а клиент переводит его на выбранный язык интерфейса.
+                            string displayName = rawFullName;
 
                             bool hasRecord = reader["TimesheetID"] != DBNull.Value;
                             int normDays = (hasRecord && reader["NormDays"] != DBNull.Value && Convert.ToInt32(reader["NormDays"]) > 0)
                                 ? Convert.ToInt32(reader["NormDays"])
                                 : defaultNormDays;
 
+                            // Норма показывается за весь месяц и в текущем месяце:
+                            // зарплата делится на норму месяца, поэтому «2 дня» в
+                            // норме читались бы как полный отработанный месяц.
+                            int shownNormDays = normDays;
+                            bool periodInProgress = IsPeriodInProgress(year, month);
+
+                            // По норме подставляются только прошедшие дни: будущие
+                            // ещё не отработаны. Отмеченные в табеле дни не урезаем —
+                            // это факт, и расчёт сам ограничит их прошедшими днями.
                             int factDays = (hasRecord && reader["FactDays"] != DBNull.Value)
                                 ? Convert.ToInt32(reader["FactDays"])
-                                : normDays;
+                                : (periodInProgress
+                                    ? Math.Min(shownNormDays, GetElapsedWorkingDays(year, month, DateTime.Today))
+                                    : shownNormDays);
 
                             decimal normHours = (hasRecord && reader["NormHours"] != DBNull.Value && Convert.ToDecimal(reader["NormHours"]) > 0m)
                                 ? Convert.ToDecimal(reader["NormHours"])
-                                : CalculateNormHours(normDays, category, rate);
+                                : CalculateNormHours(shownNormDays, category, rate);
 
                             decimal factHours = (hasRecord && reader["HoursWorked"] != DBNull.Value)
                                 ? Convert.ToDecimal(reader["HoursWorked"])
@@ -257,13 +288,18 @@ namespace PayrollServer.Logic
 
                             int sickDays = hasRecord ? Math.Max(0, Convert.ToInt32(reader["SickDays"])) : 0;
                             int vacationDays = hasRecord ? Math.Max(0, Convert.ToInt32(reader["VacationDays"])) : 0;
+                            decimal penalty = (hasRecord && reader["PenaltyAmount"] != DBNull.Value)
+                                ? Math.Max(0m, Convert.ToDecimal(reader["PenaltyAmount"]))
+                                : 0m;
 
-                            string status = hasRecord ? "Из табеля" : "По норме";
+                            string status = hasRecord
+                                ? "Из табеля"
+                                : (periodInProgress ? "Период не закончен" : "По норме");
 
                             dt.Rows.Add(
                                 empId, category, rate, rawFullName, displayName,
-                                factDays, normDays, factHours, normHours,
-                                sickDays, vacationDays, status);
+                                factDays, shownNormDays, factHours, normHours,
+                                sickDays, vacationDays, penalty, status);
                         }
                     }
                 }
@@ -301,6 +337,7 @@ namespace PayrollServer.Logic
                 bool hasBenefits;
                 EmployeeService.EnsureEmployeeColumns(conn, out hasEmpType, out hasBenefits);
 
+                bool hasPenalty = HasPenaltyColumn(conn);
                 string daysCol = DetectDaysColumnName(conn);
                 List<EmployeeLookup> employees = LoadEmployeeLookup(conn, hasEmpType);
 
@@ -310,6 +347,18 @@ namespace PayrollServer.Logic
                 {
                     try
                     {
+                        // Табель за период заменяется целиком: сотрудников, которых
+                        // нет в новом файле, нельзя оставлять со строками прошлого
+                        // импорта — иначе в расчёте снова появятся старые ФИО.
+                        // Удаление внутри транзакции: при ошибке старый табель цел.
+                        using (var delCmd = new SqlCommand(
+                            "DELETE FROM Timesheets WHERE [Month] = @m AND [Year] = @y", conn, tx))
+                        {
+                            delCmd.Parameters.AddWithValue("@m", month);
+                            delCmd.Parameters.AddWithValue("@y", year);
+                            delCmd.ExecuteNonQuery();
+                        }
+
                         foreach (TimesheetEntry entry in entries)
                         {
                             EmployeeLookup matched = FindMatchingEmployee(entry, employees, matchedEmployeeIds);
@@ -363,8 +412,10 @@ namespace PayrollServer.Logic
                                 hoursWorked = CalculateNormHours(daysWorked, matched.Category, matched.Rate);
                             }
 
-                            UpsertTimesheet(conn, tx, daysCol, hasHours, hasAbsence, matched.EmployeeId, month, year,
-                                daysWorked, normDays, hoursWorked, normHours, sickDays, vacationDays);
+                            decimal penalty = entry.PenaltyAmount < 0m ? 0m : entry.PenaltyAmount;
+                            UpsertTimesheet(conn, tx, daysCol, hasHours, hasAbsence, hasPenalty,
+                                matched.EmployeeId, month, year,
+                                daysWorked, normDays, hoursWorked, normHours, sickDays, vacationDays, penalty);
                             result.SavedCount++;
                         }
 
@@ -392,6 +443,143 @@ namespace PayrollServer.Logic
             return result;
         }
 
+        // Сохранение одного удержания из табеля.
+        //
+        // Удержание вводится прямо в таблице табеля, но пока оно жило только в
+        // памяти клиента: «Обновить» или переход на другую вкладку перечитывали
+        // табель из базы, и введённая сумма пропадала. Теперь каждая правка
+        // записывается сразу.
+        //
+        // Если строки табеля у сотрудника ещё нет, она создаётся: дни берутся
+        // такие же, какие показывает экран, — прошедшая часть незаконченного
+        // месяца или полная норма для закрытого месяца.
+        public bool SetPenalty(int month, int year, int employeeId, decimal penalty)
+        {
+            if (month < 1 || month > 12)
+                throw new ArgumentException("Некорректный номер месяца.");
+            if (year < 2000 || year > 2100)
+                throw new ArgumentException("Некорректный год.");
+            if (employeeId <= 0) return false;
+
+            if (penalty < 0m) penalty = 0m;
+            penalty = Math.Round(penalty, 2, MidpointRounding.AwayFromZero);
+
+            int defaultNormDays = GetWorkingDaysInMonth(year, month);
+            int displayedDays = IsPeriodInProgress(year, month)
+                ? Math.Min(defaultNormDays, GetElapsedWorkingDays(year, month, DateTime.Today))
+                : defaultNormDays;
+
+            using (var conn = DbConnection.GetInstance().GetConnection())
+            {
+                conn.Open();
+
+                bool hasHours;
+                bool hasAbsence;
+                EnsureTimesheetColumns(conn, out hasHours, out hasAbsence);
+
+                // Обычно столбец удержания заводит EnsureTimesheetColumns. Если
+                // база не дала это сделать (нет прав на ALTER), пробуем ещё раз
+                // точечно и только потом сообщаем о проблеме.
+                if (!HasPenaltyColumn(conn))
+                {
+                    try
+                    {
+                        using (var alter = new SqlCommand(
+                            @"IF COL_LENGTH('dbo.Timesheets', 'PenaltyAmount') IS NULL
+                                ALTER TABLE dbo.Timesheets ADD PenaltyAmount DECIMAL(10, 2) NOT NULL
+                                    CONSTRAINT DF_Ts_Penalty DEFAULT(0);", conn))
+                        {
+                            alter.ExecuteNonQuery();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new InvalidOperationException(
+                            "Не удалось добавить в табель столбец удержания (PenaltyAmount). " +
+                            "Запустите Database/UpdateTimesheets.sql в SSMS. Причина: " + ex.Message);
+                    }
+                }
+
+                string daysCol = DetectDaysColumnName(conn);
+
+                string setClause = $"PenaltyAmount = @penalty, [{daysCol}] = CASE WHEN [{daysCol}] IS NULL THEN @days ELSE [{daysCol}] END";
+                string updateSql = $@"UPDATE Timesheets SET {setClause}
+                                      WHERE EmployeeID = @id AND [Month] = @m AND [Year] = @y";
+
+                int affected;
+                using (var cmd = new SqlCommand(updateSql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@id", employeeId);
+                    cmd.Parameters.AddWithValue("@m", month);
+                    cmd.Parameters.AddWithValue("@y", year);
+                    cmd.Parameters.AddWithValue("@penalty", penalty);
+                    cmd.Parameters.AddWithValue("@days", displayedDays);
+                    affected = cmd.ExecuteNonQuery();
+                }
+
+                if (affected == 0)
+                {
+                    string cols = $"EmployeeID, [Month], [Year], [{daysCol}], NormDays, PenaltyAmount";
+                    string vals = "@id, @m, @y, @days, @norm, @penalty";
+                    if (hasHours) { cols += ", HoursWorked, NormHours"; vals += ", @hours, @normHours"; }
+
+                    using (var cmd = new SqlCommand($"INSERT INTO Timesheets ({cols}) VALUES ({vals})", conn))
+                    {
+                        // Категорию и ставку берём у сотрудника: от них зависит норма часов
+                        int category = 1;
+                        decimal rate = 1.0m;
+                        using (var empCmd = new SqlCommand(
+                            @"SELECT ISNULL(p.Category, 1) AS Category, ISNULL(e.Rate, 1.0) AS Rate
+                              FROM Employees e JOIN Positions p ON e.PositionID = p.PositionID
+                              WHERE e.EmployeeID = @id", conn))
+                        {
+                            empCmd.Parameters.AddWithValue("@id", employeeId);
+                            using (var reader = empCmd.ExecuteReader())
+                            {
+                                if (reader.Read())
+                                {
+                                    category = Convert.ToInt32(reader["Category"]);
+                                    rate = Convert.ToDecimal(reader["Rate"]);
+                                }
+                            }
+                        }
+
+                        cmd.Parameters.AddWithValue("@id", employeeId);
+                        cmd.Parameters.AddWithValue("@m", month);
+                        cmd.Parameters.AddWithValue("@y", year);
+                        cmd.Parameters.AddWithValue("@days", displayedDays);
+                        cmd.Parameters.AddWithValue("@norm", defaultNormDays);
+                        cmd.Parameters.AddWithValue("@penalty", penalty);
+                        if (hasHours)
+                        {
+                            cmd.Parameters.AddWithValue("@hours", CalculateNormHours(displayedDays, category, rate));
+                            cmd.Parameters.AddWithValue("@normHours", CalculateNormHours(defaultNormDays, category, rate));
+                        }
+                        cmd.ExecuteNonQuery();
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        // Заводился ли табель за период. Используется, чтобы не подменять
+        // расчёт прошлого месяца нормой дней, когда табеля просто нет.
+        public bool HasTimesheets(int month, int year)
+        {
+            using (var conn = DbConnection.GetInstance().GetConnection())
+            {
+                conn.Open();
+                using (var cmd = new SqlCommand(
+                    "SELECT COUNT(*) FROM Timesheets WHERE [Month] = @m AND [Year] = @y", conn))
+                {
+                    cmd.Parameters.AddWithValue("@m", month);
+                    cmd.Parameters.AddWithValue("@y", year);
+                    return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                }
+            }
+        }
+
         public int ClearTimesheets(int month, int year)
         {
             using (var conn = DbConnection.GetInstance().GetConnection())
@@ -412,6 +600,7 @@ namespace PayrollServer.Logic
             string daysCol,
             bool hasHours,
             bool hasAbsence,
+            bool hasPenalty,
             int employeeId,
             int month,
             int year,
@@ -420,11 +609,13 @@ namespace PayrollServer.Logic
             decimal hoursWorked,
             decimal normHours,
             int sickDays,
-            int vacationDays)
+            int vacationDays,
+            decimal penalty)
         {
             string setClause = $"[{daysCol}] = @days, NormDays = @normDays";
             if (hasHours) setClause += ", HoursWorked = @hours, NormHours = @normHours";
             if (hasAbsence) setClause += ", SickDays = @sick, VacationDays = @vac";
+            if (hasPenalty) setClause += ", PenaltyAmount = @penalty";
 
             string updateSql = $@"UPDATE Timesheets SET {setClause}
                                   WHERE EmployeeID = @id AND [Month] = @m AND [Year] = @y";
@@ -447,6 +638,7 @@ namespace PayrollServer.Logic
                     updCmd.Parameters.AddWithValue("@sick", sickDays);
                     updCmd.Parameters.AddWithValue("@vac", vacationDays);
                 }
+                if (hasPenalty) updCmd.Parameters.AddWithValue("@penalty", penalty);
                 affected = updCmd.ExecuteNonQuery();
             }
 
@@ -463,6 +655,11 @@ namespace PayrollServer.Logic
                 {
                     cols += ", SickDays, VacationDays";
                     vals += ", @sick, @vac";
+                }
+                if (hasPenalty)
+                {
+                    cols += ", PenaltyAmount";
+                    vals += ", @penalty";
                 }
 
                 string insertSql = $"INSERT INTO Timesheets ({cols}) VALUES ({vals})";
@@ -483,6 +680,7 @@ namespace PayrollServer.Logic
                         insCmd.Parameters.AddWithValue("@sick", sickDays);
                         insCmd.Parameters.AddWithValue("@vac", vacationDays);
                     }
+                    if (hasPenalty) insCmd.Parameters.AddWithValue("@penalty", penalty);
                     insCmd.ExecuteNonQuery();
                 }
             }

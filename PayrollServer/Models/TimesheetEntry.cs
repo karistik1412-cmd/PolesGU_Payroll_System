@@ -15,6 +15,10 @@ namespace PayrollServer.Models
         public bool HasHours { get; set; }
         public int SickDays { get; set; }
         public int VacationDays { get; set; }
+
+        // Удержание за месяц (руб.): штраф, недостача, невозвращённый аванс.
+        // Это «антинадбавка» — сумма, которая вычитается из выплаты.
+        public decimal PenaltyAmount { get; set; }
     }
 
     // Запрос на импорт/сохранение табеля за выбранный период
